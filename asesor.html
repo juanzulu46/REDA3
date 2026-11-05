@@ -792,6 +792,40 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
     #sec-dashboard .dash-mes-chip:hover:not(.active){border-color:#9CA3AF;background:#F9FAFB;}
     #sec-dashboard .dash-mes-chip.active{background:linear-gradient(135deg,#FBBF24,#F59E0B);color:#fff;border-color:transparent;box-shadow:0 2px 6px rgba(251,191,36,.3);}
     #sec-dashboard .dash-mes-chip[data-todos="1"].active{background:linear-gradient(135deg,#4A90E2,#2c5a8a);box-shadow:0 2px 6px rgba(74,144,226,.3);}
+    /* ===== P&G por asesor (panel lateral) ===== */
+    #sec-dashboard [data-asesor]{cursor:pointer;}
+    #sec-dashboard .pod-nom[data-asesor]:hover,#sec-dashboard .alert-val[data-asesor]:hover,#sec-dashboard .pyg-link:hover{text-decoration:underline;text-underline-offset:3px;}
+    #sec-dashboard .barGroup[data-asesor]:hover .barLabel{color:#FBBF24;}
+    .dash-pyg{position:fixed;top:0;right:0;height:100vh;width:420px;max-width:100vw;z-index:900;background:#0B1220;color:#E5E7EB;border-left:1px solid rgba(255,255,255,.08);box-shadow:-12px 0 40px rgba(0,0,0,.45);transform:translateX(100%);transition:transform .25s ease;overflow-y:auto;font-family:'Inter',system-ui,sans-serif;}
+    .dash-pyg.open{transform:translateX(0);}
+    .dash-pyg *{box-sizing:border-box;}
+    .dash-pyg .pyg-in{padding:22px 20px 28px;}
+    .dash-pyg .pyg-close{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#E5E7EB;font-size:16px;cursor:pointer;}
+    .dash-pyg .pyg-close:hover{background:rgba(255,255,255,.1);}
+    .dash-pyg .pyg-eyebrow{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#FBBF24;}
+    .dash-pyg .pyg-name{font-family:'Space Grotesk',Inter,sans-serif;font-size:22px;font-weight:800;color:#F8FAFC;margin:4px 40px 2px 0;line-height:1.2;}
+    .dash-pyg .pyg-sub{font-size:12px;color:rgba(248,250,252,.55);}
+    .dash-pyg .pyg-chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 16px;}
+    .dash-pyg .pyg-chip{font-size:10px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(74,144,226,.12);border:1px solid rgba(74,144,226,.3);color:#93C5FD;}
+    .dash-pyg .pyg-hero{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
+    .dash-pyg .pyg-box{border-radius:12px;padding:12px 14px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);}
+    .dash-pyg .pyg-box .l{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(248,250,252,.5);}
+    .dash-pyg .pyg-box .v{font-family:'Space Grotesk',Inter,sans-serif;font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;}
+    .dash-pyg table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;}
+    .dash-pyg th{text-align:right;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(248,250,252,.5);padding:8px 6px;border-bottom:1px solid rgba(255,255,255,.1);}
+    .dash-pyg th:first-child,.dash-pyg td:first-child{text-align:left;}
+    .dash-pyg td{text-align:right;padding:8px 6px;border-bottom:1px solid rgba(255,255,255,.05);color:rgba(248,250,252,.85);}
+    .dash-pyg tr.pyg-util td{font-weight:800;color:#F8FAFC;border-top:1px solid rgba(251,191,36,.35);background:rgba(251,191,36,.06);}
+    .dash-pyg tr.pyg-marg td{font-size:11px;color:rgba(248,250,252,.55);}
+    .dash-pyg .pyg-neg{color:#EF4444!important;}
+    .dash-pyg .pyg-note{font-size:11px;color:rgba(248,250,252,.55);margin-top:10px;line-height:1.5;}
+    .dash-pyg details{margin-top:16px;border:1px solid rgba(255,255,255,.07);border-radius:12px;background:rgba(255,255,255,.02);}
+    .dash-pyg summary{cursor:pointer;padding:10px 14px;font-size:12px;font-weight:700;color:#F8FAFC;}
+    .dash-pyg .pyg-neg-row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:8px 14px;border-top:1px solid rgba(255,255,255,.05);font-size:11px;}
+    .dash-pyg .pyg-neg-row .n{color:#F8FAFC;font-weight:600;}
+    .dash-pyg .pyg-neg-row .d{color:rgba(248,250,252,.55);}
+    .dash-pyg .pyg-empty{padding:30px 10px;text-align:center;color:rgba(248,250,252,.5);font-size:13px;}
+    @media (max-width:600px){.dash-pyg{width:100vw;}}
 
     /* ===== Cumplimiento (idéntico al DAX) ===== */
     @keyframes dash-beam{0%{background-position:200% 0}100%{background-position:-200% 0}}
@@ -1292,6 +1326,8 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
   </div>
 
   <div id="dashContent"><div class="dash-loader">Cargando datos comerciales…</div></div>
+  <!-- P&G por asesor: panel lateral que se abre al hacer clic en un asesor del dashboard -->
+  <aside id="dashPyG" class="dash-pyg" aria-hidden="true"></aside>
 </div>
 
 </div></div></div>
@@ -3027,18 +3063,25 @@ function negExpPanelHTML(d, neg, tipo, key, opts){
     const pagosNeg=(d.pagos||[]).filter(p=>p.id_venta===id);
     if(pagosNeg.length){
       const comOfi=nv(neg.comision_oficina);
-      const totalPag=pagosNeg.reduce((s,q)=>s+nv(q.valor_cobrado),0);
       const nPagHitos=pagosNeg.filter(comisionPagadaHito).length;
+      // Comisión de cada asesor en una cuota = valor_comision × (valor_cobrado / comision_oficina)
+      const fracQ=q=>comOfi>0?nv(q.valor_cobrado)/comOfi:0;
+      let totalComAse=0;
+      const comAseQ=q=>{
+        const f=fracQ(q);
+        const partes=coms.map(c=>{const v=nv(c.valor_comision)*f;totalComAse+=v;return nomAseD(c.id_asesor)+' '+fmtP(v);});
+        return partes.length?partes.join(' &middot; '):'&mdash;';
+      };
       const cuotasHTML=pagosNeg.map((q,i)=>{
         const mq=Number(q.mes_pago)||0, aq=Number(q['año_pago'])||Number(q['ano_pago'])||0;
         const pctQ=(q.pct_pago!==''&&q.pct_pago!=null)?' &middot; '+(Math.round(Number(q.pct_pago)*1000)/10)+'% comisi&oacute;n':'';
         const pagQ=comisionPagadaHito(q)
           ? ' <span class="ne-hito-pagado">&#10003; comisi&oacute;n pagada'+(q.fecha_comision_pagada?' '+String(q.fecha_comision_pagada).slice(0,10):'')+'</span>'
           : '';
-        return '<div style="padding:3px 0">Cuota '+(i+1)+': '+fmtP(q.valor_cobrado)+pctQ+' <small>('+((mq&&aq)?nMes(mq)+' '+aq:'sin fecha')+')</small>'+(q.observacion?' &mdash; '+q.observacion:'')+pagQ+btnPagadoHitoHTML(id,q)+'</div>';
+        return '<div style="padding:3px 0">Cuota '+(i+1)+': '+comAseQ(q)+pctQ+' <small>('+((mq&&aq)?nMes(mq)+' '+aq:'sin fecha')+')</small>'+(q.observacion?' &mdash; '+q.observacion:'')+pagQ+btnPagadoHitoHTML(id,q)+'</div>';
       }).join('');
       secs+='<div class="ne-sec"><div class="ne-tit">Cuotas / hitos &mdash; comisi&oacute;n pagada en '+nPagHitos+' de '+pagosNeg.length+'</div>'+cuotasHTML+
-        '<div style="margin-top:3px"><strong>Total cuotas:</strong> '+fmtP(totalPag)+(comOfi>0?' &middot; <strong>Pendiente:</strong> '+fmtP(Math.max(comOfi-totalPag,0)):'')+'</div></div>';
+        '<div style="margin-top:3px"><strong>Comisi&oacute;n asesores en cuotas:</strong> '+fmtP(totalComAse)+'</div></div>';
     }
   }
 
@@ -3361,7 +3404,7 @@ function renderMisNegocios(){
             ? ' <span class="ne-hito-pagado">&#10003; comisi&oacute;n pagada'+(p.fecha_comision_pagada?' '+String(p.fecha_comision_pagada).slice(0,10):'')+'</span>'
             : '';
           cuotasHTML+=`<div style="display:flex;justify-content:space-between;align-items:center;${filaStyle};border-bottom:1px solid #eee;font-size:12px">
-            <span>Cuota ${i+1}: ${fmtP(valorCom)}${pctHitoTxt} <small>(${fechaTxt})</small> ${estadoPago}${badgeMes}${pagQ}</span>
+            <span>Cuota ${i+1}${pctHitoTxt} <small>(${fechaTxt})</small> ${estadoPago}${badgeMes}${pagQ}</span>
             <span style="display:flex;align-items:center;gap:8px">
               <strong>Mi com: ${fmtP(miComPago)}</strong>
               ${cobrable?'<button class="btn btn-cc" style="font-size:10px;padding:3px 8px" title="Generar PDF de cobro de esta cuota (comisi&oacute;n por la venta)" onclick="imprimirCuentaCobro(\'venta_pago\',\''+p.id_pago+'\',this)">Cuenta de cobro de la venta</button>':''}
@@ -3588,10 +3631,18 @@ function renderGestion(){
     const todos=hitosVivos(v);
     const delPer=hitosDelPeriodo(v);
     if(!delPer.length)return '';
+    // Comisión de los asesores en la cuota (solo la del asesor filtrado, si lo hay)
+    const comOfiP=numVal(v.comision_oficina);
+    const comsP=r.comisiones.filter(c=>c.id_negocio===v.id_venta&&String(c.estado||'').toUpperCase()!=='ANULADA'&&(!fAsesor||c.id_asesor===fAsesor));
+    const comCuotaTxt=p=>{
+      const f=comOfiP>0?numVal(p.valor_cobrado)/comOfiP:0;
+      const partes=comsP.map(c=>nomAse(c.id_asesor)+' '+fmtP(numVal(c.valor_comision)*f));
+      return partes.length?'comisi&oacute;n '+partes.join(' &middot; '):'sin comisi&oacute;n de asesor';
+    };
     const txt=delPer.map(p=>{
       const i=todos.indexOf(p)+1;
       const pag=comisionPagadaHito(p)?'<span class="ne-hito-pagado">&#10003; comisi&oacute;n pagada</span>':'pendiente de pago';
-      return 'Cuota '+i+' de '+todos.length+': '+fmtP(p.valor_cobrado)+' &middot; '+pag;
+      return 'Cuota '+i+' de '+todos.length+': '+comCuotaTxt(p)+' &middot; '+pag;
     }).join('<br>');
     return '<div style="grid-column:1/-1;background:#eff6ff;border-left:3px solid #2563eb;padding:5px 8px;border-radius:4px"><strong>En '+nomPeriodo()+':</strong> '+txt+'</div>';
   };
@@ -4912,6 +4963,7 @@ let _dashCurrentPage = 'cumplimiento';  // 'cumplimiento' | 'kpis' | 'detalle'
 let _dashSegmento = 'ambos';     // 'ambos' | 'arriendo' | 'venta' (solo aplica en kpis)
 let _dashMercadoSel = 'todos';   // 'todos' | 'Primario' | 'Secundario' (filtro global)
 let _dashChartJsReady = false;
+let _dashAsesorPyG = null;       // id del asesor con el P&G abierto (null = panel cerrado)
 
 async function _dashFetchData(force){
   if(!force && _dashCache && Date.now() - _dashCache.ts < _dashCacheTtlMs){
@@ -5235,9 +5287,145 @@ async function cargarDashboard(force){
     } else {
       cont.innerHTML = _dashRenderCumplimiento(data, año, _dashMesesSel);
     }
+    // P&G del asesor abierto: se recalcula con los filtros vigentes en cada re-render.
+    if(_dashAsesorPyG) _dashRenderPyG(data, año, _dashMesesSel);
   }catch(e){
     cont.innerHTML = '<div class="dash-loader" style="color:#EF4444">No se pudo cargar el dashboard: '+e.message+'</div>';
   }
+}
+
+// =====================================================================
+// P&G POR ASESOR — panel lateral (clic en un asesor en cualquier pestaña)
+// Ingreso empresa atribuido = 50% × participación (misma regla de bonificaciones):
+//   arriendo: comision_oficina × meses_contrato · venta: comisión de oficina ya cobrada.
+// Comisión asesor = causada: arriendo completa; venta proporcional a lo cobrado.
+// =====================================================================
+function _dashCalcPyGAsesor(data, idAsesor, año, mesesSel){
+  const ids = _dashIdsSeparados(data, año, mesesSel);   // respeta año, meses, mercado y línea
+  const recVta = _dashRecibidoPorVenta(data);
+  const arrIdx = {}, vtaIdx = {};
+  (data.arriendos||[]).forEach(function(a){ arrIdx[a.id_arriendo] = a; });
+  (data.ventas||[]).forEach(function(v){ vtaIdx[v.id_venta] = v; });
+  const inmIdx = {};
+  (data.inmuebles||[]).forEach(function(i){ inmIdx[i.id_inmueble] = i; });
+  const nomInm = function(id){ const i = inmIdx[id]; return i ? (i.nombre || id) : (id || '—'); };
+
+  // Agrupar las puntas del asesor por negocio (puede tener captación y cierre en el mismo).
+  const porNeg = {};
+  for(const c of (data.comisiones||[])){
+    if(c.id_asesor !== idAsesor) continue;
+    const esArr = ids.arr.has(c.id_negocio), esVta = !esArr && ids.vta.has(c.id_negocio);
+    if(!esArr && !esVta) continue;
+    const part = (c.participacion === '' || c.participacion == null) ? 1 : (Number(c.participacion)||0);
+    const g = porNeg[c.id_negocio] || {tipo: esArr ? 'arr' : 'vta', part:0, com:0, puntas:[]};
+    g.part += part;
+    g.com  += Number(c.valor_comision)||0;
+    if(c.punta) g.puntas.push(c.punta);
+    porNeg[c.id_negocio] = g;
+  }
+
+  const tot = function(){ return {n:0, ingreso:0, comision:0, utilidad:0}; };
+  const res = {arr:tot(), vta:tot(), total:tot(), pendienteVta:0, negocios:[]};
+  for(const id in porNeg){
+    const g = porNeg[id];
+    let ingreso, comision, neg;
+    if(g.tipo === 'arr'){
+      neg = arrIdx[id] || {};
+      const meses = parseInt(neg.meses_contrato, 10) || 1;
+      ingreso  = (Number(neg.comision_oficina)||0) * meses * 0.5 * g.part;
+      comision = g.com;
+    } else {
+      neg = vtaIdx[id] || {};
+      const comOfi = Number(neg.comision_oficina)||0;
+      const rec = recVta[id]||0;
+      const ratio = comOfi > 0 ? Math.min(1, rec/comOfi) : 0;
+      ingreso  = Math.min(rec, comOfi > 0 ? comOfi : rec) * 0.5 * g.part;
+      comision = g.com * ratio;
+      res.pendienteVta += Math.max(0, g.com - comision);
+    }
+    const b = res[g.tipo];
+    b.n++; b.ingreso += ingreso; b.comision += comision; b.utilidad += ingreso - comision;
+    res.negocios.push({id:id, tipo:g.tipo, inmueble:nomInm(neg.id_inmueble), mes:Number(neg.mes)||0,
+      puntas:g.puntas.join(' + '), ingreso:ingreso, comision:comision, utilidad:ingreso - comision});
+  }
+  ['n','ingreso','comision','utilidad'].forEach(function(k){ res.total[k] = res.arr[k] + res.vta[k]; });
+  res.negocios.sort(function(a,b){ return b.ingreso - a.ingreso; });
+  return res;
+}
+
+function _dashRenderPyG(data, año, mesesSel){
+  const panel = document.getElementById('dashPyG');
+  if(!panel || !_dashAsesorPyG) return;
+  const ase = (data.asesores||[]).find(function(a){ return a.id_asesor === _dashAsesorPyG; }) || {};
+  const nombre = ase.nombre || _dashAsesorPyG;
+  const r = _dashCalcPyGAsesor(data, _dashAsesorPyG, año, mesesSel);
+  const lblP = _dashLabelPeriodo(año, mesesSel);
+  const verArr = _dashIncluyeArriendos(), verVta = _dashIncluyeVentas(), ambos = verArr && verVta;
+  const fc = _dashFmtFC;
+  const money = function(v){ return '<span class="'+(v < -0.5 ? 'pyg-neg' : '')+'">'+fc(v)+'</span>'; };
+  const pct = function(u, i){ return i > 0 ? (u/i*100).toFixed(1).replace('.',',')+'%' : '—'; };
+
+  const cols = [];
+  if(verArr) cols.push({t:'🏠 Arriendos', b:r.arr});
+  if(verVta) cols.push({t:'📈 Ventas', b:r.vta});
+  if(ambos)  cols.push({t:'Total', b:r.total});
+  const fila = function(lbl, fn, cls){
+    return '<tr'+(cls?' class="'+cls+'"':'')+'><td>'+lbl+'</td>'+cols.map(function(c){ return '<td>'+fn(c.b)+'</td>'; }).join('')+'</tr>';
+  };
+  const tabla = '<table><thead><tr><th></th>'+cols.map(function(c){ return '<th>'+c.t+'</th>'; }).join('')+'</tr></thead><tbody>' +
+    fila('# Negocios', function(b){ return _dashFmtFN(b.n); }) +
+    fila('Ingreso empresa', function(b){ return fc(b.ingreso); }) +
+    fila('(−) Comisión asesor', function(b){ return fc(b.comision); }) +
+    fila('Utilidad bruta', function(b){ return money(b.utilidad); }, 'pyg-util') +
+    fila('Margen bruto', function(b){ return pct(b.utilidad, b.ingreso); }, 'pyg-marg') +
+    '</tbody></table>';
+
+  const segTxt = _dashSegmento === 'ambos' ? 'Arriendo + Venta' : (_dashSegmento === 'arriendo' ? 'Solo arriendo' : 'Solo venta');
+  const mercTxt = _dashMercadoSel === 'todos' ? 'Todos los mercados' : ('Mercado ' + _dashMercadoSel);
+
+  const lista = r.negocios.map(function(n){
+    return '<div class="pyg-neg-row">' +
+      '<div class="n">'+(n.tipo === 'arr' ? '🏠 ' : '📈 ')+n.inmueble+'</div><div class="n">'+money(n.utilidad)+'</div>' +
+      '<div class="d">'+n.id+(n.mes ? ' · '+_dashMesesAbreviados[n.mes-1] : '')+(n.puntas ? ' · '+n.puntas : '')+'</div>' +
+      '<div class="d">Ing. '+fc(n.ingreso)+' · Com. '+fc(n.comision)+'</div></div>';
+  }).join('');
+
+  const cuerpo = r.total.n === 0
+    ? '<div class="pyg-empty">Sin negocios en el período y filtros seleccionados.</div>'
+    : '<div class="pyg-hero">' +
+        '<div class="pyg-box"><div class="l">Comisión asesor</div><div class="v" style="color:#FBBF24;">'+fc(r.total.comision)+'</div></div>' +
+        '<div class="pyg-box"><div class="l">Le queda a la empresa</div><div class="v" style="color:'+(r.total.utilidad < 0 ? '#EF4444' : '#10B981')+';">'+fc(r.total.utilidad)+'</div></div>' +
+      '</div>' + tabla +
+      '<div class="pyg-note">Ingreso empresa = 50% × participación del asesor sobre la comisión de oficina (arriendo: todo el contrato; venta: solo lo ya cobrado). ' +
+        'Comisión asesor causada: arriendo completa; venta proporcional a lo cobrado.' +
+        (verVta && r.pendienteVta > 0.5 ? '<br><strong style="color:#FBBF24;">Comisión de ventas pendiente por cobrar: '+fc(r.pendienteVta)+'</strong>' : '') +
+      '</div>' +
+      '<details><summary>Ver negocios ('+r.negocios.length+')</summary>'+lista+'</details>';
+
+  panel.innerHTML = '<div class="pyg-in">' +
+    '<button class="pyg-close" type="button" title="Cerrar" onclick="_dashCerrarPyG()">✕</button>' +
+    '<div class="pyg-eyebrow">P&amp;G del asesor</div>' +
+    '<div class="pyg-name">'+nombre+'</div>' +
+    '<div class="pyg-sub">'+(ase.vinculacion || '')+(ase.vinculacion ? ' · ' : '')+_dashAsesorPyG+'</div>' +
+    '<div class="pyg-chips"><span class="pyg-chip">◆ '+lblP.label+'</span><span class="pyg-chip">'+segTxt+'</span><span class="pyg-chip">'+mercTxt+'</span></div>' +
+    cuerpo + '</div>';
+  panel.classList.add('open');
+  panel.setAttribute('aria-hidden', 'false');
+}
+
+async function _dashAbrirPyG(idAsesor){
+  if(!idAsesor) return;
+  _dashAsesorPyG = idAsesor;
+  try{
+    const data = await _dashFetchData(false);
+    _dashRenderPyG(data, Number(document.getElementById('dashAño').value), _dashMesesSel);
+  }catch(e){ toast('No se pudo calcular el P&G: '+e.message, 'er'); }
+}
+
+function _dashCerrarPyG(){
+  _dashAsesorPyG = null;
+  const panel = document.getElementById('dashPyG');
+  if(panel){ panel.classList.remove('open'); panel.setAttribute('aria-hidden', 'true'); }
 }
 
 function _dashUpdateSegmentsVisibility(){
@@ -5490,7 +5678,7 @@ function _dashTopAsesor(data, año, mesesSel){
   for(const id in aporte){
     if(aporte[id] > topVal){ topVal = aporte[id]; topId = id; }
   }
-  return { nombre: topId ? (nombres[topId]||topId) : null, valor: topVal };
+  return { id: topId, nombre: topId ? (nombres[topId]||topId) : null, valor: topVal };
 }
 
 function _dashSinAcciones(data, año, mesesSel){
@@ -5758,7 +5946,7 @@ function _dashRenderKpis(data, año, mesesSel, segmento){
       '<div class="kpi-mes-lbl">'+fmtPct(k5pct)+' del equipo con comisión</div></div>';
     const alertTop = '<div class="alert alert-gold"><div class="alert-icon">★</div>' +
       '<div class="alert-body"><div class="alert-lbl">Top asesor del período</div>' +
-      '<div class="alert-val">'+(top.nombre||'Sin datos')+'</div>' +
+      '<div class="alert-val"'+(top.id?' data-asesor="'+top.id+'" title="Ver P&amp;G del asesor"':'')+'>'+(top.nombre||'Sin datos')+'</div>' +
       '<div class="alert-sub">Aporte a empresa: '+_dashFmtFC(top.valor)+'</div></div></div>';
     const alertSinAcc = '<div class="alert alert-blue"><div class="alert-icon">⚠</div>' +
       '<div class="alert-body"><div class="alert-lbl">Sin acciones este período</div>' +
@@ -5796,7 +5984,7 @@ function _dashRenderKpis(data, año, mesesSel, segmento){
       '<div class="kpi-mes-lbl">Cuotas futuras pendientes en Pagos</div></div>';
     const alertTop = '<div class="alert alert-gold"><div class="alert-icon">★</div>' +
       '<div class="alert-body"><div class="alert-lbl">Top asesor del período</div>' +
-      '<div class="alert-val">'+(top.nombre||'Sin datos')+'</div>' +
+      '<div class="alert-val"'+(top.id?' data-asesor="'+top.id+'" title="Ver P&amp;G del asesor"':'')+'>'+(top.nombre||'Sin datos')+'</div>' +
       '<div class="alert-sub">Aporte a empresa: '+_dashFmtFC(top.valor)+'</div></div></div>';
     const alertPip = '<div class="alert alert-purple"><div class="alert-icon">◆</div>' +
       '<div class="alert-body"><div class="alert-lbl">Pipeline activo</div>' +
@@ -5834,7 +6022,7 @@ function _dashRenderKpis(data, año, mesesSel, segmento){
     '<div class="kpi-mes-lbl">Cuotas futuras pendientes en Pagos</div></div>';
   const alertTopA = '<div class="alert alert-gold"><div class="alert-icon">★</div>' +
     '<div class="alert-body"><div class="alert-lbl">Top asesor del período</div>' +
-    '<div class="alert-val">'+(top.nombre||'Sin datos')+'</div>' +
+    '<div class="alert-val"'+(top.id?' data-asesor="'+top.id+'" title="Ver P&amp;G del asesor"':'')+'>'+(top.nombre||'Sin datos')+'</div>' +
     '<div class="alert-sub">Aporte a empresa: '+_dashFmtFC(top.valor)+'</div></div></div>';
   const alertPipA = '<div class="alert alert-purple"><div class="alert-icon">◆</div>' +
     '<div class="alert-body"><div class="alert-lbl">Pipeline activo</div>' +
@@ -6090,7 +6278,7 @@ function _dashRenderBars(top, prefix){
     const cerTxt = _dashFmtFC(x.cer);
     const valTxt = _dashFmtFC(x.val);
     const ptsTxt = x.pts.toFixed(2);
-    return '<div class="barGroup"><div class="barWrap"><div class="barBox '+cssBox+'">' +
+    return '<div class="barGroup" data-asesor="'+x.id+'" title="Ver P&amp;G de '+x.nombre+'"><div class="barWrap"><div class="barBox '+cssBox+'">' +
       '<div class="bar-col '+cssCap+'" style="height:'+capH+'%;"></div>' +
       '<div class="bar-col '+cssCer+'" style="height:'+cerH+'%;"></div>' +
       '<div class="bar-col '+cssSum+'" style="height:'+sumH+'%;"></div>' +
@@ -6172,15 +6360,15 @@ function _dashRenderRanking(data, año, mesesSel){
     '<div class="podium">' +
     '<div class="pod pod-2nd"><span class="pod-medal">🥈</span>' +
     '<div class="pod-pos">◆ SUBCAMPEÓN</div>' +
-    '<div class="pod-nom">'+(p2 ? p2.nombre : '—')+'</div>' +
+    '<div class="pod-nom"'+(p2 ? ' data-asesor="'+p2.id+'" title="Ver P&amp;G del asesor"' : '')+'>'+(p2 ? p2.nombre : '—')+'</div>' +
     renderPodView(p2, 1) + '</div>' +
     '<div class="pod pod-1st"><div class="pod-crown">👑</div><span class="pod-medal">🥇</span>' +
     '<div class="pod-pos">★ LÍDER COMERCIAL ★</div>' +
-    '<div class="pod-nom">'+(p1 ? p1.nombre : '—')+'</div>' +
+    '<div class="pod-nom"'+(p1 ? ' data-asesor="'+p1.id+'" title="Ver P&amp;G del asesor"' : '')+'>'+(p1 ? p1.nombre : '—')+'</div>' +
     renderPodView(p1, 0) + '</div>' +
     '<div class="pod pod-3rd"><span class="pod-medal">🥉</span>' +
     '<div class="pod-pos">◆ BRONCE</div>' +
-    '<div class="pod-nom">'+(p3 ? p3.nombre : '—')+'</div>' +
+    '<div class="pod-nom"'+(p3 ? ' data-asesor="'+p3.id+'" title="Ver P&amp;G del asesor"' : '')+'>'+(p3 ? p3.nombre : '—')+'</div>' +
     renderPodView(p3, 2) + '</div>' +
     '</div></div>';
 
@@ -6305,7 +6493,7 @@ function _dashCalcAsesoresScatter(data, año, mesesSel){
   const arr = [];
   for(const id in acum){
     if(acum[id].cap <= 0 && acum[id].cie <= 0) continue;
-    arr.push({label:(nombres[id]||id), x:acum[id].cap, y:acum[id].cie, c:acum[id].com});
+    arr.push({id:id, label:(nombres[id]||id), x:acum[id].cap, y:acum[id].cie, c:acum[id].com});
   }
   return arr;
 }
@@ -6558,7 +6746,7 @@ async function _dashAfterRenderPerf(data, año, mesesSel){
         x: {title: {display: true, text: 'Puntas de Captación', color: 'rgba(248,250,252,.7)'}, grid: {color: 'rgba(255,255,255,.05)'}, ticks: {color: 'rgba(248,250,252,.6)'}, beginAtZero: true},
         y: {title: {display: true, text: 'Puntas de Cierre', color: 'rgba(248,250,252,.7)'}, grid: {color: 'rgba(255,255,255,.05)'}, ticks: {color: 'rgba(248,250,252,.6)'}, beginAtZero: true},
       },
-      onHover: function(e, els){ ctx.style.cursor = els.length ? (datasets[els[0].datasetIndex]._isMulti ? 'pointer' : 'crosshair') : 'default'; }
+      onHover: function(e, els){ ctx.style.cursor = els.length ? 'pointer' : 'default'; }
     }
   });
 
@@ -6596,12 +6784,12 @@ async function _dashAfterRenderPerf(data, año, mesesSel){
     if(!pts.length){ detPanel.classList.remove('visible'); return; }
     const di = pts[0].datasetIndex;
     const ds = datasets[di];
-    if(!ds._isMulti){ detPanel.classList.remove('visible'); return; }
+    if(!ds._isMulti){ detPanel.classList.remove('visible'); _dashAbrirPyG(ds._group[0].id); return; }
     const grp = ds._group;
     detTitle.innerHTML = '◆ ' + grp.length + ' Asesores — Cap: ' + grp[0].x.toFixed(2) + ' · Cie: ' + grp[0].y.toFixed(2);
     detGrid.innerHTML = grp.map(function(p){
-      return '<div class="sc-detail-card">' +
-        '<div class="sc-detail-name">' + p.label + '</div>' +
+      return '<div class="sc-detail-card" data-asesor="' + p.id + '" title="Ver P&amp;G del asesor">' +
+        '<div class="sc-detail-name pyg-link">' + p.label + '</div>' +
         '<div class="sc-detail-row">Captación: ' + p.x.toFixed(2) + ' puntas</div>' +
         '<div class="sc-detail-row">Cierre: ' + p.y.toFixed(2) + ' puntas</div>' +
         '<div class="sc-detail-row">Comisión: <span class="sc-detail-com">$' + (p.c/1_000_000).toFixed(2).replace('.',',') + 'M</span></div>' +
@@ -7199,6 +7387,14 @@ async function _dashAfterRenderFinanciero(data, año, mesesSel){
 if(document.getElementById('dashAño')){
   document.getElementById('dashAño').addEventListener('change', function(){ cargarDashboard(false); });
   document.getElementById('dashRefresh').addEventListener('click', function(){ cargarDashboard(true); });
+
+  // Clic en cualquier asesor del dashboard (podio, barras, top asesor, burbujas) → P&G lateral.
+  document.getElementById('dashContent').addEventListener('click', function(e){
+    const el = e.target.closest('[data-asesor]');
+    if(!el || !el.dataset.asesor) return;
+    _dashAbrirPyG(el.dataset.asesor);
+  });
+  document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && _dashAsesorPyG) _dashCerrarPyG(); });
 
   // Tabs: cambian _dashCurrentPage y re-renderean
   document.querySelectorAll('#dashTabs .dash-tab').forEach(function(tab){
