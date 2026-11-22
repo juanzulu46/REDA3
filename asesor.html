@@ -1280,6 +1280,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
     <button class="dash-tab active" data-page="cumplimiento">📊 Cumplimiento de Metas</button>
     <button class="dash-tab" data-page="kpis">◆ KPI Principales</button>
     <button class="dash-tab" data-page="ranking">🏆 Top Asesores</button>
+  <button class="dash-tab" data-page="asesores">👥 Resultado por Asesor</button>
     <button class="dash-tab" data-page="perf">🏢 Ofi & Ori</button>
     <button class="dash-tab" data-page="inmuebles">🏘️ Inmuebles</button>
     <button class="dash-tab" data-page="financiero">💵 Resumen Financiero</button>
@@ -1370,7 +1371,7 @@ const CAT = {
 //             factorArriendo = officePct × 10 si officePct ≤ 20%, sino 1
 //             Ejemplo: canon 2M, oficina 8% → base = 2M × 0.8 = 1.6M
 //                      asesor 15% × 1.6M = 240,000
-//             Administración (oficina ≤ 10%): se prorratea × meses_contrato/12.
+//             Administración (oficina ≤ 10%): se prorratea × meses_contrato/12, con tope de 12 meses.
 //             Colocación (oficina > 10%): pago único.
 //   VENTA:    base = COMISIÓN OFICINA
 //
@@ -1487,8 +1488,9 @@ function calcBaseNegocio(tipo){
   const factorArr = (officePct > 0 && officePct <= 0.20) ? officePct * 10 : 1;
   const baseAsesor = isArr ? canonTotal * factorArr * factorColega : comisionOficina;
   const mesesContratoArr = isArr ? (readInt('ar_meses') || mesesContratoSugerido(officePct)) : 1;
-  // Arriendo administración (≤10%) → prorrateo meses/12; colocación (>10%) y venta → pago único
-  const factorAsesorMeses = (isArr && officePct > 0 && officePct <= 0.10) ? (mesesContratoArr / 12) : 1;
+  // Arriendo administración (≤10%) → prorrateo meses/12 con TOPE de 12 meses: lo que pase de 12
+  // es solo de la empresa. Colocación (>10%) y venta → pago único.
+  const factorAsesorMeses = (isArr && officePct > 0 && officePct <= 0.10) ? (Math.min(mesesContratoArr, MESES_TOPE_ASESOR) / 12) : 1;
   // Bono de captación (solo arriendos): mes/año del negocio vs fecha_captacion del inmueble
   let bono = { pp: 0 };
   if (isArr) {
@@ -2317,7 +2319,7 @@ function recalcComisiones(tipo) {
       : `Base asesor (${esCol ? 'canon &times; 70% colegaje' : 'canon completo'})`;
     gridHtml += `
       <div class="com-r-item"><span class="crl">${baseLabel}</span><span class="crv">${fmtP(baseAsesor)}</span></div>
-      <div class="com-r-item"><span class="crl">Asesores ${factorAsesorMeses !== 1 ? '(&times; ' + mesesContratoArr + '/12)' : '(pago &uacute;nico)'}</span><span class="crv">${fmtP(totalBruto)}</span></div>
+      <div class="com-r-item"><span class="crl">Asesores ${(officePct > 0 && officePct <= 0.10) ? (mesesContratoArr > MESES_TOPE_ASESOR ? '(&times; 12/12 &middot; tope 12 meses)' : '(&times; ' + mesesContratoArr + '/12)') : '(pago &uacute;nico)'}</span><span class="crv">${fmtP(totalBruto)}</span></div>
     `;
     if (bonoPP > 0) {
       const capTxt = bono.cap ? ` (captado ${['','ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][bono.cap.mes]}-${bono.cap.anio}${bono.inm && bono.inm.id_asesor_captador ? ' por ' + nomAsesorCat(bono.inm.id_asesor_captador) : ''})` : '';
@@ -2397,6 +2399,15 @@ function calcularComisionVnt() { recalcComisiones('vnt'); }
 function mesesContratoSugerido(pct){
   const p = Number(pct) || 0;
   return (p > 0 && p <= 0.10) ? 12 : 1;
+}
+// Tope de meses para la comisión del asesor (y su bonificación). Espejo de apps_script.js.
+const MESES_TOPE_ASESOR = 12;
+// Meses del contrato de un arriendo guardado. Espejo de mesesContratoDe() del servidor:
+// registros sin el campo se infieren por el % (≤10% → 12, >10% → 1), igual que al calcular la comisión.
+function mesesContratoDe(a){
+  const n = parseInt(a && a.meses_contrato, 10);
+  if (n > 0) return n;
+  return mesesContratoSugerido(a && a.pct_comision_oficina);
 }
 // Sólo sugerir cuando el campo esté vacío (no pisar lo que el asesor tipeó).
 function sugerirMesesContrato(){
@@ -3343,7 +3354,7 @@ function renderMisNegocios(){
           ${bonoFilaHTML(a)}
           ${colegajeFilasHTML(a,true)}
           <div><strong>Meses contrato:</strong> ${mesesC||'&mdash;'}</div>
-          <div><strong>Comisi&oacute;n total contrato${esColegajeNeg(a)?' (neta)':''}:</strong> ${fmtP(nvM(a.comision_oficina)*(mesesC||1))}</div>
+          <div><strong>Comisi&oacute;n total contrato${esColegajeNeg(a)?' (neta)':''}:</strong> ${fmtP(nvM(a.comision_oficina)*mesesContratoDe(a))}</div>
           <div><strong>Arrendador:</strong> ${arrendadores}</div>
           <div><strong>Arrendatario:</strong> ${arrendatarios}</div>
           <div><strong>Mi punta:</strong> ${puntas}</div>
@@ -3618,7 +3629,7 @@ function renderGestion(){
   <div class="neg-resumen">
     <div class="neg-stat"><div class="ns-val">${arriendosFilt.length}</div><div class="ns-label">Arriendos</div></div>
     <div class="neg-stat"><div class="ns-val">${ventasFilt.length}</div><div class="ns-label">Ventas</div></div>
-    <div class="neg-stat v"><div class="ns-val">${fmtP(ventasFilt.reduce((s,v)=>s+numVal(v.comision_oficina),0)+arriendosFilt.reduce((s,a)=>s+numVal(a.comision_oficina)*(parseInt(a.meses_contrato,10)||1),0))}</div><div class="ns-label">Comisi\u00f3n total</div></div>
+    <div class="neg-stat v"><div class="ns-val">${fmtP(ventasFilt.reduce((s,v)=>s+numVal(v.comision_oficina),0)+arriendosFilt.reduce((s,a)=>s+numVal(a.comision_oficina)*mesesContratoDe(a),0))}</div><div class="ns-label">Comisi\u00f3n total</div></div>
     <div class="neg-stat"><div class="ns-val">${arriendosFilt.filter(a=>estadoPagoNeg(r,a,true).estado==='todos').length+ventasFilt.filter(v=>estadoPagoNeg(r,v,false).estado==='todos').length} / ${arriendosFilt.length+ventasFilt.length}</div><div class="ns-label">Comisiones pagadas</div></div>
     ${(fCriterio==='pago'&&(fAnio||fMes))?'<div class="neg-stat v"><div class="ns-val">'+fmtP(ventasFilt.reduce((s,v)=>s+hitosDelPeriodo(v).reduce((t,p)=>t+numVal(p.valor_cobrado),0),0))+'</div><div class="ns-label">Cuotas del periodo</div></div>':''}
   </div>`;
@@ -3675,7 +3686,7 @@ function renderGestion(){
         ${bonoFilaHTML(a)}
         ${colegajeFilasHTML(a,true)}
         <div><strong>Meses contrato:</strong> ${mesesA||'&mdash;'}</div>
-        <div><strong>Comisi\u00f3n total contrato${esColegajeNeg(a)?' (neta)':''}:</strong> ${fmtP(numVal(a.comision_oficina)*(mesesA||1))}</div>
+        <div><strong>Comisi\u00f3n total contrato${esColegajeNeg(a)?' (neta)':''}:</strong> ${fmtP(numVal(a.comision_oficina)*mesesContratoDe(a))}</div>
         <div><strong>Arrendador:</strong> ${arrendadores}</div>
         <div><strong>Arrendatario:</strong> ${arrendatarios}</div>
         <div><strong>Asesores:</strong> ${asesoresArr}</div>
@@ -5247,6 +5258,99 @@ function _dashRenderDetalle(data, año, mesesSel){
   return '<div class="cmd">' + header + resumen + tabla + footer + '</div>';
 }
 
+// =====================================================================
+// RESULTADO POR ASESOR — el P&G de todos los asesores en una sola tabla.
+// Mismas reglas del panel lateral (_dashCalcPyGAsesor) + bonificaciones liquidadas del período.
+// Clic en una fila abre el panel con el detalle por negocio (data-asesor).
+// =====================================================================
+function _dashRenderAsesores(data, año, mesesSel){
+  const nomIdx = {};
+  (data.asesores||[]).forEach(function(a){ nomIdx[a.id_asesor] = a.nombre || a.id_asesor; });
+  // Asesores del catálogo + cualquiera que tenga comisiones o bonificaciones (por si ya no está en el catálogo).
+  const idsAse = new Set(Object.keys(nomIdx));
+  (data.comisiones||[]).forEach(function(c){ if(c.id_asesor) idsAse.add(c.id_asesor); });
+  (data.bonificaciones_mes||[]).forEach(function(b){ if(b.id_asesor) idsAse.add(b.id_asesor); });
+
+  const filas = [];
+  idsAse.forEach(function(id){
+    const r = _dashCalcPyGAsesor(data, id, año, mesesSel);
+    const bonif = _dashBonifMesEnPeriodo(data.bonificaciones_mes, año, mesesSel, id);
+    if(r.total.n === 0 && Math.abs(bonif) < 0.5) return;
+    filas.push({id:id, nombre:nomIdx[id] || id, nArr:r.arr.n, nVta:r.vta.n,
+      ingreso:r.total.ingreso, comision:r.total.comision, utilidad:r.total.utilidad,
+      bonif:bonif, resultado:r.total.utilidad - bonif, pendienteVta:r.pendienteVta});
+  });
+  filas.sort(function(a,b){ return b.resultado - a.resultado; });
+
+  const T = {nArr:0, nVta:0, ingreso:0, comision:0, utilidad:0, bonif:0, resultado:0, pendienteVta:0};
+  filas.forEach(function(f){ for(const k in T) T[k] += f[k]; });
+
+  const fc = _dashFmtFC;
+  const lblP = _dashLabelPeriodo(año, mesesSel);
+  const hoyStr = new Date().toLocaleDateString('es-CO');
+  const pct = function(u, i){ return i > 0 ? (u/i*100).toFixed(1).replace('.',',')+'%' : '—'; };
+  const signo = function(v, colOk){ return '<span style="color:'+(v < -0.5 ? '#EF4444' : colOk)+';">'+fc(v)+'</span>'; };
+  const th = function(t, alignRight){ return '<th style="text-align:'+(alignRight?'right':'left')+';padding:10px 12px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(248,250,252,.5);border-bottom:1px solid rgba(255,255,255,.08);white-space:nowrap;">'+t+'</th>'; };
+  const td = function(html, alignRight, strong){ return '<td style="padding:10px 12px;font-size:12px;color:'+(strong?'#F8FAFC':'rgba(248,250,252,.82)')+';text-align:'+(alignRight?'right':'left')+';border-bottom:1px solid rgba(255,255,255,.04);font-variant-numeric:tabular-nums;white-space:nowrap;'+(strong?'font-weight:700;':'')+'">'+html+'</td>'; };
+  const celdas = function(f){
+    return td(_dashFmtFN(f.nArr), true) + td(_dashFmtFN(f.nVta), true) +
+      td(fc(f.ingreso), true) +
+      td('<span style="color:#FBBF24;">'+fc(f.comision)+'</span>', true) +
+      td(signo(f.utilidad, 'rgba(248,250,252,.82)'), true) +
+      td(fc(f.bonif), true) +
+      td(signo(f.resultado, '#10B981'), true, true) +
+      td(pct(f.resultado, f.ingreso), true);
+  };
+
+  const cuerpo = filas.map(function(f, i){
+    const rowBg = i%2===0 ? 'rgba(255,255,255,.015)' : 'transparent';
+    return '<tr data-asesor="'+f.id+'" title="Ver el detalle por negocio" style="cursor:pointer;background:'+rowBg+';">' +
+      td(String(i+1), false) +
+      td('<span style="font-weight:600;color:#F8FAFC;">'+f.nombre+'</span>', false) +
+      celdas(f) + '</tr>';
+  }).join('');
+  const totales = '<tr style="background:rgba(74,144,226,.08);">' +
+    td('', false) + td('TOTAL', false, true) + celdas(T).replace(/font-size:12px;/g, 'font-size:12px;font-weight:700;') + '</tr>';
+  const vacio = '<tr><td colspan="10" style="padding:28px;text-align:center;color:rgba(248,250,252,.45);font-size:13px;">Sin negocios para el período y filtros seleccionados.</td></tr>';
+
+  const header = '<div class="cmd-hdr"><div>' +
+    '<div class="cmd-eyebrow"><span class="cmd-dot"></span>P&amp;G POR ASESOR · '+año+'</div>' +
+    '<div class="cmd-title">Resultado por Asesor</div></div>' +
+    '<div class="cmd-month-badge">◆ '+lblP.label+'</div></div>';
+
+  const caja = function(lbl, val, col, rgb){
+    return '<div style="flex:1;min-width:150px;background:rgba('+rgb+',.08);border:1px solid rgba('+rgb+',.2);border-radius:12px;padding:12px 16px;">' +
+      '<div style="font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(248,250,252,.5);">'+lbl+'</div>' +
+      '<div style="font-size:22px;font-weight:800;color:'+col+';font-family:\'Space Grotesk\',Inter,sans-serif;">'+val+'</div></div>';
+  };
+  const resumen = '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:4px 0 18px;">' +
+    caja('Ingreso empresa', fc(T.ingreso), '#F8FAFC', '74,144,226') +
+    caja('Comisión asesores', fc(T.comision), '#FBBF24', '251,191,36') +
+    caja('Bonificaciones', fc(T.bonif), '#FBBF24', '251,191,36') +
+    caja('Resultado empresa', fc(T.resultado), T.resultado < -0.5 ? '#EF4444' : '#10B981', T.resultado < -0.5 ? '239,68,68' : '16,185,129') +
+    '</div>';
+
+  const tabla = '<div style="overflow-x:auto;border:1px solid rgba(255,255,255,.06);border-radius:14px;background:rgba(255,255,255,.02);">' +
+    '<table style="width:100%;border-collapse:collapse;min-width:900px;">' +
+    '<thead><tr>' + th('#') + th('Asesor') + th('# Arr.', true) + th('# Vtas.', true) +
+      th('Ingreso empresa', true) + th('(−) Comisión asesor', true) + th('Utilidad bruta', true) +
+      th('(−) Bonificaciones', true) + th('Resultado empresa', true) + th('Margen', true) +
+    '</tr></thead><tbody>' + (filas.length ? cuerpo + totales : vacio) + '</tbody></table></div>';
+
+  const nota = '<div style="margin-top:12px;font-size:11px;line-height:1.5;color:rgba(248,250,252,.55);">' +
+    'Ingreso empresa = 50% × participación del asesor sobre la comisión de oficina (arriendo: todo el contrato; venta: solo lo ya cobrado). ' +
+    'Comisión asesor causada: arriendo completa (tope de 12 meses); venta proporcional a lo cobrado. ' +
+    'Bonificaciones = meses ya liquidados del período (no dependen de mercado ni de línea). Clic en un asesor para ver sus negocios.' +
+    (T.pendienteVta > 0.5 ? '<br><strong style="color:#FBBF24;">Comisión de ventas pendiente por cobrar: '+fc(T.pendienteVta)+'</strong>' : '') +
+    '</div>';
+
+  const footer = '<div class="cmd-foot">' +
+    '<div class="foot-note">Actualizado '+hoyStr+' · Resultado = ingreso empresa − comisión asesor − bonificaciones · COP</div>' +
+    '<div class="foot-brand-cmd">R E S U L T A D O · P O R · A S E S O R</div></div>';
+
+  return '<div class="cmd">' + header + resumen + tabla + nota + footer + '</div>';
+}
+
 async function cargarDashboard(force){
   const cont = document.getElementById('dashContent');
   if(!cont) return;
@@ -5273,6 +5377,8 @@ async function cargarDashboard(force){
       _dashAfterRenderKpis(data, año, _dashMesesSel, _dashSegmento);
     } else if(_dashCurrentPage === 'ranking'){
       cont.innerHTML = _dashRenderRanking(data, año, _dashMesesSel);
+    } else if(_dashCurrentPage === 'asesores'){
+      cont.innerHTML = _dashRenderAsesores(data, año, _dashMesesSel);
     } else if(_dashCurrentPage === 'perf'){
       cont.innerHTML = _dashRenderPerf(data, año, _dashMesesSel);
       _dashAfterRenderPerf(data, año, _dashMesesSel);
@@ -5331,7 +5437,9 @@ function _dashCalcPyGAsesor(data, idAsesor, año, mesesSel){
     let ingreso, comision, neg;
     if(g.tipo === 'arr'){
       neg = arrIdx[id] || {};
-      const meses = parseInt(neg.meses_contrato, 10) || 1;
+      // Misma inferencia de meses que usó la comisión (sin meses guardados y % ≤10% → 12, no 1).
+      // El ingreso de la empresa va con TODOS los meses; el tope de 12 es solo para el asesor.
+      const meses = mesesContratoDe(neg);
       ingreso  = (Number(neg.comision_oficina)||0) * meses * 0.5 * g.part;
       comision = g.com;
     } else {
@@ -7136,10 +7244,11 @@ async function _dashAfterRenderInmuebles(data, año, mesesSel, segmento){
 // RESUMEN FINANCIERO — replica del Resumen_Financiero
 // =====================================================================
 
-function _dashBonifMesEnPeriodo(bonif, año, mesesSel){
-  // Suma BonificacionesMes.total filtrado por año/mesesSel. Acepta fecha o año+mes.
+function _dashBonifMesEnPeriodo(bonif, año, mesesSel, idAsesor){
+  // Suma BonificacionesMes.total filtrado por año/mesesSel (y por asesor, si se pasa). Acepta fecha o año+mes.
   let s = 0;
   for(const b of (bonif||[])){
+    if(idAsesor && b.id_asesor !== idAsesor) continue;
     let y = Number(b['año']) || (b.fecha ? new Date(b.fecha).getFullYear() : null);
     let m = Number(b.mes)   || (b.fecha ? (new Date(b.fecha).getMonth()+1) : null);
     if(y !== año) continue;

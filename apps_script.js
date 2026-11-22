@@ -256,6 +256,14 @@ function mesesContratoDe(arriendo) {
   return (pct > 0 && pct <= 0.10) ? 12 : 1;
 }
 
+// Tope de meses para lo que le corresponde al asesor (comisión y "comisión generada" de la
+// bonificación). Lo que el contrato pase de 12 meses es solo de la empresa: cobros, cuenta de
+// cobro e ingreso siguen usando mesesContratoDe (todos los meses). Espejo en asesor.html.
+var MESES_TOPE_ASESOR = 12;
+function mesesComisionablesDe_(arriendo) {
+  return Math.min(mesesContratoDe(arriendo), MESES_TOPE_ASESOR);
+}
+
 // True si el pago de una venta ya ingresó a la oficina a la fecha `hoy`.
 // Usa fecha_pago; si no parsea, compara año_pago/mes_pago contra el mes actual.
 // Pago sin ninguna fecha → se cuenta como ingresado (criterio indulgente,
@@ -1828,6 +1836,95 @@ function normalizarFechasPagoAlMes_(aplicar) {
 function verFechasPagoAlMesGuardado() { return normalizarFechasPagoAlMes_(false); }
 function aplicarFechasPagoAlMesGuardado() { return normalizarFechasPagoAlMes_(true); }
 
+// ===== TOPE DE 12 MESES EN LA COMISIÓN DEL ASESOR: arriendos ya guardados (22-nov-2026) =====
+// Hasta esta fecha la comisión de un arriendo de administración (% oficina ≤ 10%) se guardaba
+// prorrateada × meses_contrato/12 SIN tope: un contrato de 24 meses pagaba el doble. La regla es
+// máximo 12 meses para el asesor; el excedente es de la empresa. Como el valor guardado es lineal
+// en meses/12, se corrige con valor_comision × 12 / meses. Incluye los arriendos ya marcados
+// "Pagado" (decisión de gerencia). Los referidos no llevan ese factor: no se tocan.
+// Los arriendos corregidos se anotan en la propiedad TOPE12_CORREGIDOS para no reducirlos dos veces.
+// OJO: ejecutar aplicarTope12Meses() apenas se despliegue; un arriendo de más de 12 meses que se
+// edite y guarde ANTES con la página nueva ya queda con tope y aquí se reduciría otra vez.
+var PROP_TOPE12_CORREGIDOS = 'TOPE12_CORREGIDOS';
+function corregirTope12Meses_(aplicar) {
+  var L = ['=== TOPE 12 MESES · comisión del asesor en arriendos ya guardados ' + (aplicar ? '[APLICAR]' : '[solo informe]') + ' ==='];
+  var props = PropertiesService.getScriptProperties();
+  var yaHechos = {};
+  String(props.getProperty(PROP_TOPE12_CORREGIDOS) || '').split(',').forEach(function(id){ if (id) yaHechos[id] = true; });
+
+  // Arriendos de administración (≤10%) con más de 12 meses, no cancelados y aún sin corregir
+  var objetivo = {}, nObjetivo = 0, nYa = 0;
+  leerHoja(HOJAS.arriendos).forEach(function(a) {
+    var pct = numVal(a.pct_comision_oficina);
+    if (!(pct > 0 && pct <= 0.10)) return;
+    var meses = mesesContratoDe(a);
+    if (meses <= MESES_TOPE_ASESOR) return;
+    if (String(a.estado_arriendo || '').toUpperCase() === 'CANCELADO') return;
+    if (yaHechos[a.id_arriendo]) { nYa++; return; }
+    objetivo[a.id_arriendo] = { meses: meses, pagado: String(a.pagado || '').trim().toUpperCase() === 'SI', mes: a.mes, anio: a['año'] };
+    nObjetivo++;
+  });
+
+  var sheet = getSheet(HOJAS.comisiones);
+  if (!sheet) { L.push('!! La hoja Comisiones no existe'); Logger.log(L.join('\n')); return L.join('\n'); }
+  var data = sheet.getDataRange().getValues();
+  var H = data[0] || [];
+  var ix = {};
+  ['id_asesor', 'id_negocio', 'valor_comision', 'punta', 'estado'].forEach(function(c){ ix[c] = indiceColumna_(H, c); });
+  if (ix.id_negocio === -1 || ix.valor_comision === -1) {
+    throw new Error('La hoja Comisiones no tiene las columnas id_negocio / valor_comision.');
+  }
+  var g = function(fila, c){ return ix[c] === -1 ? '' : fila[ix[c]]; };
+  var filtro = null;
+  try { filtro = sheet.getFilter(); } catch (eF) { filtro = null; }
+
+  var candidatas = [], totalAntes = 0, totalDespues = 0, conFilas = {};
+  for (var r = 1; r < data.length; r++) {
+    var f = data[r];
+    var idNeg = String(g(f, 'id_negocio') || '').trim();
+    var o = objetivo[idNeg];
+    if (!o) continue;
+    if (String(g(f, 'estado') || '').toUpperCase() === 'ANULADA') continue;
+    var actual = Number(g(f, 'valor_comision')) || 0;
+    var nuevo = Math.round(actual * MESES_TOPE_ASESOR / o.meses * 100) / 100;
+    conFilas[idNeg] = true;
+    totalAntes += actual; totalDespues += nuevo;
+    candidatas.push({ fila: r + 1, idNeg: idNeg, nuevo: nuevo });
+    L.push('  fila ' + (r + 1) + ' · ' + idNeg + ' (' + o.mes + '/' + o.anio + ') · ' + g(f, 'id_asesor') + ' · ' + g(f, 'punta') +
+      ' · ' + o.meses + ' meses · ' + Math.round(actual) + ' → ' + Math.round(nuevo) +
+      ' (−' + Math.round(actual - nuevo) + ')' + (o.pagado ? ' · PAGADO' : ''));
+  }
+  L.push('Arriendos de más de 12 meses por corregir: ' + nObjetivo + ' · ya corregidos antes: ' + nYa +
+    ' · filas de Comisiones: ' + candidatas.length);
+  L.push('Comisión asesores: ' + Math.round(totalAntes) + ' → ' + Math.round(totalDespues) +
+    ' (la empresa recupera ' + Math.round(totalAntes - totalDespues) + ') · filtro: ' + (filtro ? '!! ACTIVO' : 'ninguno'));
+
+  if (!aplicar) {
+    L.push('Nada se modificó. Ejecuta aplicarTope12Meses() para aplicar.');
+  } else if (filtro) {
+    L.push('!! La hoja Comisiones tiene un filtro activo: ejecuta quitarFiltrosHojas() y vuelve a intentar. Nada se modificó.');
+  } else {
+    candidatas.forEach(function(c){ sheet.getRange(c.fila, ix.valor_comision + 1).setValue(c.nuevo); });
+    SpreadsheetApp.flush();
+    var escritas = 0, fallidas = [], negFallidos = {};
+    candidatas.forEach(function(c){
+      var leido = Number(sheet.getRange(c.fila, ix.valor_comision + 1).getValue());
+      if (Math.abs(leido - c.nuevo) < 0.01) escritas++;
+      else { fallidas.push('fila ' + c.fila + ' ' + c.idNeg + ' (leído: ' + leido + ')'); negFallidos[c.idNeg] = true; }
+    });
+    // Se anotan como corregidos los arriendos verificados (y los que no tenían filas que corregir)
+    Object.keys(objetivo).forEach(function(id){ if (!negFallidos[id]) yaHechos[id] = true; });
+    props.setProperty(PROP_TOPE12_CORREGIDOS, Object.keys(yaHechos).join(','));
+    invalidarCacheHojas([HOJAS.comisiones]);
+    L.push('APLICADO → escritas ' + escritas + (fallidas.length ? ' · !! NO verificadas: ' + fallidas.join(', ') : ''));
+  }
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+function verTope12Meses() { return corregirTope12Meses_(false); }
+function aplicarTope12Meses() { return corregirTope12Meses_(true); }
+
 // ===== MARCA MASIVA DE COMISIONES PAGADAS (ejecutar a mano desde el editor de GAS) =====
 // Escribe varias filas de una hoja de un solo golpe (una llamada setValues por columna
 // en vez de una por fila): para 200 arriendos la diferencia es de minutos a segundos.
@@ -2312,7 +2409,7 @@ function calcularCategoriaMes(idAsesor, mes, anio, datos) {
     if (parseInt(a.mes, 10) !== mes) return;
     if (parseInt(a['año'], 10) !== anio) return;
     if (negociosIds.indexOf(a.id_arriendo) === -1) return;
-    var meses = mesesContratoDe(a);
+    var meses = mesesComisionablesDe_(a);   // tope de 12 meses para el asesor
     var generadoArr = (Number(a.comision_oficina) || 0) * meses;
     var aporteArr = generadoArr * 0.5 * sumParticipacion(a.id_arriendo);
     comisionGeneradaOficina += aporteArr;
@@ -4150,7 +4247,7 @@ function doPost(e) {
         pArr.editAsText().setBold(true);
         var rowsArr = [['Inmueble','Canon+Admin','% Com.','Meses','Comisión total','Mi part.','Comisión generada']];
         cierresArrB.forEach(function(a){
-          var mesesA = mesesContratoDe(a);
+          var mesesA = mesesComisionablesDe_(a);   // tope de 12 meses, igual que el cálculo
           var comTotalA = numVal(a.comision_oficina) * mesesA;
           var partA = sumPart(a.id_arriendo) * 0.5;
           var comGenA = comTotalA * partA;
