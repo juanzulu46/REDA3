@@ -53,8 +53,37 @@ diferencia de $124.954"*. Primero se pidió revisar la base sin modificarla y de
   - BonificacionesMes fila 202: 7 campos. `pct_variable` ya estaba en 0.04, por eso no cuenta como cambio.
   - Ninguna hoja cambió de número de filas. ASE-068 ya solo aparece en su propia fila de Asesores.
 
-## 5. Pendiente
+- Al volver a correr `verDuplicadoGloria()` sale "Cambios pendientes (0)", así que la función ya no tiene nada que hacer.
+  Ojo: la "diferencia a girar 0" de ese informe compara contra la fila ya corregida, **no** quiere decir que se le pagó.
 
-- Girar a Gloria la diferencia de octubre (124.330 bruto) por fuera del portal.
-- Para futuros duplicados: **inactivar** el código duplicado en vez de borrar la fila. Si el mes ya fue cobrado,
-  corregir la fila de BonificacionesMes, porque `liquidarMes` no puede volver a liquidarlo.
+## 5. Cierre: borrado de la fila ASE-068
+
+- Inactivar no bloquea el ingreso: `login_password` no revisa `estado`. Con el correo y la clave de ASE-068 se podía
+  seguir entrando y registrar negocios otra vez en el código duplicado. Las listas de los formularios, las
+  liquidaciones y el tablero sí filtran por `estado = Activo`.
+- Como ya ningún registro usaba ASE-068, el usuario **borró la fila 68 de Asesores**, que era la última. Dice que todo
+  quedó bien; no se verificó con una descarga porque la hoja se restringió en ese momento.
+- `siguienteId` usa el número más alto más uno, así que el próximo asesor nuevo recibirá ASE-068. No hay conflicto.
+  Si alguien vuelve a correr `aplicarDuplicadoGloria`, la comprobación de cédula detiene la función.
+
+## 6. Organización de la carpeta (commit `3bb6266`)
+
+- El código se queda en la raíz (`apps_script.js`, `asesor.html`, `server.js`, `package.json`), porque `server.js` sirve
+  `asesor.html` desde `__dirname`.
+- Carpetas nuevas: `docs/sesiones/` (conversaciones y notas), `dashboard/` (`.pbix` y `.dax`) y `documentos/`
+  (cuenta de cobro e informes 2025). Se agrega `README.md` con el mapa de la carpeta y los pasos para desplegar.
+- Se borraron el archivo de bloqueo `~$data_set_final.xlsx` y las dos copias locales viejas del Excel.
+  El `.pbix` está conectado a un conjunto de datos en la nube, no a esos archivos. `*.pdf` se agregó a `.gitignore`.
+
+## 7. Acceso a la hoja
+
+- La hoja `data_set_final` **ya no es pública**: el usuario la restringió al terminar.
+  Para revisarla en otra sesión: el usuario descarga el `.xlsx` en la carpeta (está excluido de git),
+  o se usa Chrome con su sesión iniciada, o el conector de Google Drive, que hoy falló al iniciar sesión.
+
+## 8. Pendiente
+
+- Girar a Gloria la diferencia de octubre (124.330 bruto) por fuera del portal. Ella entra con el usuario de ASE-011.
+- Para futuros duplicados: pasar todo al código bueno con una función ver/aplicar y luego borrar la fila del
+  duplicado, que así ya no tiene nada asociado. Si el mes ya fue cobrado, corregir la fila de BonificacionesMes,
+  porque `liquidarMes` no puede volver a liquidarlo.
