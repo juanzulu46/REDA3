@@ -1,0 +1,391 @@
+Visual_CommandCenter =
+
+  /* ═══════════ CONSTANTES ═══════════ */
+  VAR _Q   = UNICHAR(34)
+  VAR _fC  = "$#,##0"
+  VAR _fP  = "0.0%"
+  VAR _fN  = "#,##0"
+
+  /* ═══════════ FECHAS ═══════════ */
+  VAR _hoy    = TODAY()
+  VAR _anoAct = MAX(
+      MAXX(ALL(Arriendos), Arriendos[año]),
+      MAXX(ALL(Ventas), Ventas[año])
+  )
+  VAR _mesAct = MAX(
+      MAXX(FILTER(ALL(Arriendos), Arriendos[año]=_anoAct), Arriendos[mes]),
+      MAXX(FILTER(ALL(Ventas), Ventas[año]=_anoAct), Ventas[mes])
+  )
+  VAR _anoSel = IF(HASONEVALUE(Calendario[Año]), SELECTEDVALUE(Calendario[Año]), _anoAct)
+  VAR _mesSel = IF(HASONEVALUE(Calendario[Mes]), SELECTEDVALUE(Calendario[Mes]), _mesAct)
+  VAR _mesAnt    = IF(_mesSel=1, 12, _mesSel-1)
+  VAR _anoMA     = IF(_mesSel=1, _anoSel-1, _anoSel)
+  VAR _mesNom    = SWITCH(_mesSel,
+      1,"Enero",2,"Febrero",3,"Marzo",4,"Abril",5,"Mayo",6,"Junio",
+      7,"Julio",8,"Agosto",9,"Septiembre",10,"Octubre",11,"Noviembre",12,"Diciembre")
+  VAR _mesAntNom = SWITCH(_mesAnt,
+      1,"Enero",2,"Febrero",3,"Marzo",4,"Abril",5,"Mayo",6,"Junio",
+      7,"Julio",8,"Agosto",9,"Septiembre",10,"Octubre",11,"Noviembre",12,"Diciembre")
+
+  /* ═══════════ SEGMENTO SELECCIONADO ═══════════ */
+  VAR _segSel =
+      IF(HASONEVALUE(DimTipo[tipo]),
+         SELECTEDVALUE(DimTipo[tipo]),
+         "Ambos")
+
+  /* ═══════════ CONJUNTOS DE IDs REUTILIZABLES ═══════════ */
+  VAR _idsArrAno = SELECTCOLUMNS(
+      FILTER(ALL(Arriendos), Arriendos[año]=_anoSel),
+      "@id", Arriendos[id_arriendo])
+  VAR _idsVtaAno = SELECTCOLUMNS(
+      FILTER(ALL(Ventas), Ventas[año]=_anoSel),
+      "@id", Ventas[id_venta])
+  VAR _idsAno = UNION(_idsArrAno, _idsVtaAno)
+
+  VAR _idsArrMes = SELECTCOLUMNS(
+      FILTER(ALL(Arriendos), Arriendos[año]=_anoSel && Arriendos[mes]=_mesSel),
+      "@id", Arriendos[id_arriendo])
+  VAR _idsVtaMes = SELECTCOLUMNS(
+      FILTER(ALL(Ventas), Ventas[año]=_anoSel && Ventas[mes]=_mesSel),
+      "@id", Ventas[id_venta])
+  VAR _idsMes = UNION(_idsArrMes, _idsVtaMes)
+
+  VAR _idsArrMA = SELECTCOLUMNS(
+      FILTER(ALL(Arriendos), Arriendos[año]=_anoMA && Arriendos[mes]=_mesAnt),
+      "@id", Arriendos[id_arriendo])
+  VAR _idsVtaMA = SELECTCOLUMNS(
+      FILTER(ALL(Ventas), Ventas[año]=_anoMA && Ventas[mes]=_mesAnt),
+      "@id", Ventas[id_venta])
+  VAR _idsMA = UNION(_idsArrMA, _idsVtaMA)
+
+  /* ═══════════ KPIs REALES ═══════════ */
+  VAR _k1y = CALCULATE(SUM(Arriendos[comision_oficina]), ALL(Arriendos), Arriendos[año]=_anoSel) +
+             CALCULATE(SUM(Ventas[comision_oficina]), ALL(Ventas), Ventas[año]=_anoSel)
+
+  VAR _k1m = CALCULATE(SUM(Arriendos[comision_oficina]), ALL(Arriendos), Arriendos[año]=_anoSel, Arriendos[mes]=_mesSel) +
+             CALCULATE(SUM(Ventas[comision_oficina]), ALL(Ventas), Ventas[año]=_anoSel, Ventas[mes]=_mesSel)
+
+  VAR _k2y = CALCULATE(SUM(Comisiones[valor_comision]),
+                FILTER(ALL(Comisiones), Comisiones[id_negocio] IN _idsAno))
+
+  VAR _k3y = CALCULATE(COUNTROWS(Arriendos), ALL(Arriendos), Arriendos[año]=_anoSel) +
+             CALCULATE(COUNTROWS(Ventas), ALL(Ventas), Ventas[año]=_anoSel)
+
+  VAR _k3m = CALCULATE(COUNTROWS(Arriendos), ALL(Arriendos), Arriendos[año]=_anoSel, Arriendos[mes]=_mesSel) +
+             CALCULATE(COUNTROWS(Ventas), ALL(Ventas), Ventas[año]=_anoSel, Ventas[mes]=_mesSel)
+
+  VAR _kVy = CALCULATE(SUM(Arriendos[valor_canon]), ALL(Arriendos), Arriendos[año]=_anoSel) +
+             CALCULATE(SUM(Ventas[valor_base_comision]), ALL(Ventas), Ventas[año]=_anoSel)
+
+  /* ═══════════ METAS PRESUPUESTO ═══════════ */
+  VAR _ppto_k1y = CALCULATE(SUM(Ppto[comision]),
+                    Ppto[año]=_anoSel, Ppto[mes]<=_mesSel)
+  VAR _ppto_k3y = CALCULATE(SUM(Ppto[cantidad]),
+                    Ppto[año]=_anoSel, Ppto[mes]<=_mesSel)
+  VAR _ppto_kVy = CALCULATE(SUM(Ppto[valor]),
+                    Ppto[año]=_anoSel, Ppto[mes]<=_mesSel)
+
+  /* ═══════════ DELTAS vs PRESUPUESTO ═══════════ */
+  VAR _d1 = DIVIDE(_k1y - _ppto_k1y, ABS(_ppto_k1y), 0)
+  VAR _d3 = DIVIDE(_k3y - _ppto_k3y, ABS(_ppto_k3y), 0)
+  VAR _dV = DIVIDE(_kVy - _ppto_kVy, ABS(_ppto_kVy), 0)
+  VAR _d1txt = IF(_d1>=0,"&#9650; +","&#9660; ") & FORMAT(ABS(_d1),_fP) & " vs Meta (" & IF(_d1>=0,"+","") & FORMAT(_k1y-_ppto_k1y,_fC) & ")"
+  VAR _d3txt = IF(_d3>=0,"&#9650; +","&#9660; ") & FORMAT(ABS(_d3),_fP) & " vs Meta (" & IF(_d3>=0,"+","") & FORMAT(_k3y-_ppto_k3y,_fN) & " neg.)"
+  VAR _dVtxt = IF(_dV>=0,"&#9650; +","&#9660; ") & FORMAT(ABS(_dV),_fP) & " vs Meta (" & IF(_dV>=0,"+","") & FORMAT(_kVy-_ppto_kVy,_fC) & ")"
+
+  /* ═══════════ KPI 5 — Asesores ═══════════ */
+  VAR _k5act = CALCULATE(COUNTROWS(Asesores), ALL(Asesores), Asesores[estado]="Activo")
+
+  VAR _k5m   = CALCULATE(DISTINCTCOUNT(Comisiones[id_asesor]),
+                  FILTER(ALL(Comisiones), Comisiones[id_negocio] IN _idsMes))
+
+  VAR _k5a   = CALCULATE(DISTINCTCOUNT(Comisiones[id_asesor]),
+                  FILTER(ALL(Comisiones), Comisiones[id_negocio] IN _idsMA))
+
+  VAR _k5d   = DIVIDE(_k5m - _k5a, MAX(_k5a,1), 0)
+  VAR _k5pct = DIVIDE(_k5m, _k5act, 0)
+  VAR _d5txt = IF(_k5d>=0,"&#9650; +","&#9660; ") & FORMAT(ABS(_k5d),_fP) & " vs " & _mesAntNom & " (" & IF(_k5d>=0,"+","") & FORMAT(_k5m-_k5a,_fN) & " asesores)"
+
+  /* ═══════════ KPI 6 — Pipeline (Ventas sin pago completo) ═══════════ */
+  VAR _ventasConPago = CALCULATETABLE(VALUES(Pagos[id_venta]), ALL(Pagos))
+  VAR _k6val = CALCULATE(SUM(Ventas[comision_oficina]), ALL(Ventas),
+                  NOT(Ventas[id_venta] IN _ventasConPago))
+  VAR _k6cnt = CALCULATE(COUNTROWS(Ventas), ALL(Ventas),
+                  NOT(Ventas[id_venta] IN _ventasConPago))
+
+  /* ═══════════ SPARKLINES ═══════════ */
+  VAR _sp1 =
+    CONCATENATEX(GENERATESERIES(_mesSel-5, _mesSel),
+      VAR _mx=[Value] VAR _mR=IF(_mx<=0,_mx+12,_mx) VAR _aR=IF(_mx<=0,_anoSel-1,_anoSel)
+      VAR _v = CALCULATE(SUM(Arriendos[comision_oficina]), ALL(Arriendos),
+                  Arriendos[año]=_aR, Arriendos[mes]=_mR) +
+               CALCULATE(SUM(Ventas[comision_oficina]), ALL(Ventas),
+                  Ventas[año]=_aR, Ventas[mes]=_mR)
+      RETURN FORMAT(_v+0,"0"),",")
+
+  VAR _sp2 =
+    CONCATENATEX(GENERATESERIES(_mesSel-5, _mesSel),
+      VAR _mx=[Value] VAR _mR=IF(_mx<=0,_mx+12,_mx) VAR _aR=IF(_mx<=0,_anoSel-1,_anoSel)
+      VAR _idsLoop = UNION(
+          SELECTCOLUMNS(FILTER(ALL(Arriendos), Arriendos[año]=_aR && Arriendos[mes]=_mR), "@id", Arriendos[id_arriendo]),
+          SELECTCOLUMNS(FILTER(ALL(Ventas), Ventas[año]=_aR && Ventas[mes]=_mR), "@id", Ventas[id_venta])
+      )
+      VAR _v = CALCULATE(SUM(Comisiones[valor_comision]),
+                  FILTER(ALL(Comisiones), Comisiones[id_negocio] IN _idsLoop))
+      RETURN FORMAT(_v+0,"0"),",")
+
+  VAR _sp3 =
+    CONCATENATEX(GENERATESERIES(_mesSel-5, _mesSel),
+      VAR _mx=[Value] VAR _mR=IF(_mx<=0,_mx+12,_mx) VAR _aR=IF(_mx<=0,_anoSel-1,_anoSel)
+      VAR _v = CALCULATE(COUNTROWS(Arriendos), ALL(Arriendos),
+                  Arriendos[año]=_aR, Arriendos[mes]=_mR) +
+               CALCULATE(COUNTROWS(Ventas), ALL(Ventas),
+                  Ventas[año]=_aR, Ventas[mes]=_mR)
+      RETURN FORMAT(_v+0,"0"),",")
+
+  VAR _sp4 =
+    CONCATENATEX(GENERATESERIES(_mesSel-5, _mesSel),
+      VAR _mx=[Value] VAR _mR=IF(_mx<=0,_mx+12,_mx) VAR _aR=IF(_mx<=0,_anoSel-1,_anoSel)
+      VAR _v = CALCULATE(SUM(Arriendos[valor_canon]), ALL(Arriendos),
+                  Arriendos[año]=_aR, Arriendos[mes]=_mR) +
+               CALCULATE(SUM(Ventas[valor_base_comision]), ALL(Ventas),
+                  Ventas[año]=_aR, Ventas[mes]=_mR)
+      RETURN FORMAT(_v+0,"0"),",")
+
+  /* ═══════════ AREA CHART ═══════════ */
+  VAR _area =
+    CONCATENATEX(GENERATESERIES(_mesSel-11, _mesSel),
+      VAR _mx=[Value] VAR _mR=IF(_mx<=0,_mx+12,_mx) VAR _aR=IF(_mx<=0,_anoSel-1,_anoSel)
+      VAR _arr = CALCULATE(SUM(Arriendos[valor_canon]), ALL(Arriendos),
+                    Arriendos[año]=_aR, Arriendos[mes]=_mR)
+      VAR _vta = CALCULATE(SUM(Ventas[comision_oficina]), ALL(Ventas),
+                    Ventas[año]=_aR, Ventas[mes]=_mR)
+      RETURN FORMAT(_mR,"00") & "|" & FORMAT(_arr+0,"0") & "|" & FORMAT(_vta+0,"0"),";")
+
+  /* ═══════════ TÍTULOS DINÁMICOS ═══════════ */
+  VAR _chartTitle = SWITCH(_segSel,
+      "Arriendo","Valor Inmuebles &middot; Arriendo",
+      "Venta","Comisi&oacute;n Oficina &middot; Venta",
+      "Arriendo vs Venta")
+  VAR _chartSub = SWITCH(_segSel,
+      "Arriendo","&Uacute;ltimos 12 meses &middot; valor de los inmuebles arrendados",
+      "Venta","&Uacute;ltimos 12 meses &middot; comisi&oacute;n recibida por la oficina",
+      "&Uacute;ltimos 12 meses &middot; Arriendo (valor) vs Venta (comision)")
+
+  /* ═══════════ DONUT ═══════════ */
+  VAR _dArr = CALCULATE(SUM(Arriendos[comision_oficina]), ALL(Arriendos),
+                Arriendos[año]=_anoSel, Arriendos[mes]=_mesSel) + 0
+  VAR _dVnt = CALCULATE(SUM(Ventas[comision_oficina]), ALL(Ventas),
+                Ventas[año]=_anoSel, Ventas[mes]=_mesSel) + 0
+
+  /* ═══════════ ALERTAS ═══════════ */
+  VAR _topT =
+    TOPN(1,
+      ADDCOLUMNS(VALUES(Asesores[nombre]),"@c",
+        SUMX(
+          FILTER(Comisiones, Comisiones[id_negocio] IN _idsMes),
+          Comisiones[valor_comision])),
+      [@c], DESC)
+  VAR _topNom = MAXX(_topT, Asesores[nombre])
+  VAR _topVal = MAXX(_topT, [@c])
+  VAR _conAcc  = CALCULATETABLE(VALUES(Acciones[id_asesor]),
+                    FILTER(ALL(Acciones), YEAR(Acciones[fecha])=_anoSel && MONTH(Acciones[fecha])=_mesSel))
+  VAR _activos = CALCULATETABLE(VALUES(Asesores[id_asesor]), ALL(Asesores), Asesores[estado]="Activo")
+  VAR _sinAcc  = COUNTROWS(EXCEPT(_activos, _conAcc)) + 0
+
+  /* ═══════════ CSS ═══════════ */
+  VAR _css =
+  "<style>" &
+  "@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700;800&display=swap');" &
+  "*{box-sizing:border-box;margin:0;padding:0;}" &
+  "@keyframes beam{0%{background-position:200% 0}100%{background-position:-200% 0}}" &
+  "@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}" &
+  "@keyframes pulse{0%,100%{opacity:.5}50%{opacity:1}}" &
+  "@keyframes scaleUp{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:scale(1)}}" &
+  ".cmd{font-family:'Inter',system-ui,sans-serif;background:radial-gradient(ellipse 70% 50% at 5% 5%,rgba(74,144,226,.12) 0%,transparent 55%),radial-gradient(ellipse 50% 40% at 95% 90%,rgba(251,191,36,.09) 0%,transparent 50%),linear-gradient(160deg,#0A1628 0%,#142B4C 50%,#1a3a5c 100%);padding:30px 32px 26px;border-radius:20px;border:1px solid rgba(74,144,226,.15);min-width:1100px;color:#F8FAFC;position:relative;overflow:hidden;box-shadow:0 32px 64px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);}" &
+  ".cmd::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,#4A90E2 20%,#2c5a8a 40%,#FBBF24 70%,#F59E0B 85%,transparent);background-size:300% 100%;animation:beam 5s linear infinite;z-index:99;border-radius:20px 20px 0 0;}" &
+  ".cmd::after{content:'';position:absolute;top:0;left:0;right:0;height:140px;background:linear-gradient(180deg,rgba(74,144,226,.05) 0%,transparent 100%);pointer-events:none;}" &
+  ".cmd-hdr{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:24px;position:relative;z-index:1;animation:fadeUp .5s ease both;}" &
+  ".cmd-eyebrow{font-size:10px;font-weight:700;letter-spacing:4px;text-transform:uppercase;color:rgba(74,144,226,.75);margin-bottom:8px;display:flex;align-items:center;gap:9px;}" &
+  ".cmd-dot{width:7px;height:7px;border-radius:50%;background:#FBBF24;box-shadow:0 0 12px rgba(251,191,36,.8);animation:pulse 2s ease infinite;}" &
+  ".cmd-title{font-family:'Space Grotesk',sans-serif;font-size:32px;font-weight:800;background:linear-gradient(135deg,#F8FAFC 0%,#FBBF24 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;letter-spacing:-.8px;line-height:1.05;}" &
+  ".cmd-sub{font-size:13px;color:rgba(248,250,252,.50);margin-top:6px;font-weight:400;}" &
+  ".cmd-month-badge{font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;padding:12px 22px;border-radius:999px;background:linear-gradient(135deg,rgba(74,144,226,.15),rgba(251,191,36,.12));border:1px solid rgba(251,191,36,.35);color:#FBBF24;box-shadow:0 4px 14px rgba(251,191,36,.12);}" &
+  ".kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:22px;animation:fadeUp .5s .1s ease both;}" &
+  ".kpi{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:18px 20px 16px;position:relative;overflow:hidden;backdrop-filter:blur(18px);transition:transform .2s ease,border-color .2s ease;animation:scaleUp .4s ease both;}" &
+  ".kpi:hover{transform:translateY(-3px);border-color:rgba(251,191,36,.35);}" &
+  ".kpi::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;}" &
+  ".kpi-blue::before{background:linear-gradient(90deg,transparent,#4A90E2 40%,#2c5a8a 100%);}" &
+  ".kpi-yellow::before{background:linear-gradient(90deg,transparent,#FBBF24 40%,#F59E0B 100%);}" &
+  ".kpi-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;}" &
+  ".kpi-lbl{font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:rgba(248,250,252,.55);}" &
+  ".kpi-icon{font-size:14px; animation:pulse 2.5s ease-in-out infinite; line-height: 1;}" &
+  ".kpi-blue .kpi-icon{color:rgba(74,144,226,0.9); text-shadow:0 0 10px #4A90E2;}" &
+  ".kpi-yellow .kpi-icon{color:rgba(251,191,36,0.9); text-shadow:0 0 10px #FBBF24;}" &
+  ".kpi-val{font-family:'Space Grotesk',monospace;font-size:26px;font-weight:800;color:#F8FAFC;letter-spacing:-.5px;line-height:1.1;margin-bottom:10px;font-variant-numeric:tabular-nums;}" &
+  ".kpi-val-sub{font-size:15px;color:rgba(248,250,252,.45);font-weight:500;margin-left:3px;}" &
+  ".kpi-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;}" &
+  ".kpi-delta{font-size:10.5px;font-weight:700;padding:3px 10px;border-radius:10px;display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;}" &
+  ".kpi-delta.up{background:rgba(16,185,129,.15);color:#10B981;}" &
+  ".kpi-delta.dn{background:rgba(239,68,68,.15);color:#EF4444;}" &
+  ".kpi-delta.neutral{background:rgba(251,191,36,.15);color:#FBBF24;}" &
+  ".kpi-spark{width:120px;height:30px;}" &
+  ".kpi-bar{flex:1;height:6px;background:rgba(255,255,255,.06);border-radius:3px;overflow:hidden;}" &
+  ".kpi-bar-fill{height:100%;background:linear-gradient(90deg,#4A90E2 0%,#FBBF24 100%);border-radius:3px;box-shadow:0 0 8px rgba(251,191,36,.4);}" &
+  ".kpi-mes-lbl{font-size:10px;color:rgba(248,250,252,.38);margin-top:8px;letter-spacing:.3px;}" &
+  ".chart-row{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:22px;animation:fadeUp .5s .2s ease both;}" &
+  ".chart-card{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:20px 22px;backdrop-filter:blur(18px);}" &
+  ".chart-big{min-height:300px;}" &
+  ".chart-small{min-height:300px;}" &
+  ".chart-hdr{margin-bottom:16px;}" &
+  ".chart-title{font-size:14px;font-weight:700;color:#F8FAFC;letter-spacing:-.2px;}" &
+  ".chart-sub{font-size:11px;color:rgba(248,250,252,.45);margin-top:3px;}" &
+  ".chart-body{position:relative;height:230px;}" &
+  ".alerts-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px;animation:fadeUp .5s .3s ease both;}" &
+  ".alert{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:16px 18px;display:flex;align-items:center;gap:14px;backdrop-filter:blur(16px);transition:transform .2s ease;}" &
+  ".alert:hover{transform:translateX(3px);}" &
+  ".alert-gold{border-left:3px solid #FBBF24;}" &
+  ".alert-blue{border-left:3px solid #4A90E2;}" &
+  ".alert-red{border-left:3px solid #EF4444;}" &
+  ".alert-green{border-left:3px solid #10B981;}" &
+  ".alert-icon{font-size:26px;width:48px;height:48px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(255,255,255,.05);flex-shrink:0;}" &
+  ".alert-gold .alert-icon{color:#FBBF24;background:rgba(251,191,36,.10);}" &
+  ".alert-blue .alert-icon{color:#4A90E2;background:rgba(74,144,226,.10);}" &
+  ".alert-red .alert-icon{color:#EF4444;background:rgba(239,68,68,.10);}" &
+  ".alert-green .alert-icon{color:#10B981;background:rgba(16,185,129,.10);}" &
+  ".alert-body{flex:1;min-width:0;}" &
+  ".alert-lbl{font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:rgba(248,250,252,.55);margin-bottom:3px;}" &
+  ".alert-val{font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" &
+  ".alert-sub{font-size:11px;color:rgba(248,250,252,.45);margin-top:2px;}" &
+  ".cmd-foot{display:flex;justify-content:space-between;align-items:center;padding-top:16px;border-top:1px solid rgba(255,255,255,.06);}" &
+  ".foot-note{font-size:10px;color:rgba(248,250,252,.32);letter-spacing:.3px;}" &
+  ".foot-brand{font-size:10px;font-weight:800;color:rgba(251,191,36,.50);letter-spacing:3px;}" &
+  "</style>"
+
+  /* ═══════════ JS — setTimeout + detección Chart.js ═══════════ */
+  VAR _js =
+  "<script src=" & _Q & "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js" & _Q & " onload=" & _Q & "window.__chartjsReady=true" & _Q & "></script>" &
+  "<script>" &
+  "(function(){" &
+  "function initCharts(){" &
+  "if(typeof Chart==='undefined'){setTimeout(initCharts,200);return;}" &
+
+  "var sparks=[" & _Q & _sp1 & _Q & "," & _Q & _sp2 & _Q & "," & _Q & _sp3 & _Q & "," & _Q & _sp4 & _Q & "];" &
+  "var sparkColors=[" & _Q & "#4A90E2" & _Q & "," & _Q & "#FBBF24" & _Q & "," & _Q & "#4A90E2" & _Q & "," & _Q & "#FBBF24" & _Q & "];" &
+  "sparks.forEach(function(data,i){" &
+  "var vals=data.split(',').map(Number);" &
+  "var max=Math.max.apply(null,vals);var min=Math.min.apply(null,vals);var rng=(max-min)||1;" &
+  "var pts=vals.map(function(v,j){return (j*100/(vals.length-1)).toFixed(2)+','+(28-((v-min)/rng)*24).toFixed(2);}).join(' ');" &
+  "var svg=document.getElementById('spark'+i);" &
+  "if(svg){svg.innerHTML='<polyline points=" & _Q & "'+pts+'" & _Q & " fill=" & _Q & "none" & _Q & " stroke=" & _Q & "'+sparkColors[i]+'" & _Q & " stroke-width=" & _Q & "2" & _Q & " stroke-linecap=" & _Q & "round" & _Q & " stroke-linejoin=" & _Q & "round" & _Q & "/>';}" &
+  "});" &
+
+  "var seg=" & _Q & _segSel & _Q & ";" &
+  "var areaRaw=" & _Q & _area & _Q & ";" &
+  "var areaPts=areaRaw.split(';').filter(Boolean).map(function(s){var p=s.split('|');return{m:parseInt(p[0]),a:parseFloat(p[1]),v:parseFloat(p[2])};});" &
+  "var nm=['','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];" &
+  "var labels=areaPts.map(function(p){return nm[p.m];});" &
+  "var dsArr={label:'Arriendo (valor)',data:areaPts.map(function(p){return p.a;}),borderColor:'#4A90E2',backgroundColor:'rgba(74,144,226,.28)',tension:.4,fill:true,borderWidth:2.5,pointRadius:3,pointHoverRadius:6,pointBackgroundColor:'#4A90E2',pointBorderColor:'#0A1628',pointBorderWidth:2};" &
+  "var dsVta={label:'Venta (comision)',data:areaPts.map(function(p){return p.v;}),borderColor:'#FBBF24',backgroundColor:'rgba(251,191,36,.22)',tension:.4,fill:true,borderWidth:2.5,pointRadius:3,pointHoverRadius:6,pointBackgroundColor:'#FBBF24',pointBorderColor:'#0A1628',pointBorderWidth:2};" &
+  "var datasets=seg==='Arriendo'?[dsArr]:seg==='Venta'?[dsVta]:[dsArr,dsVta];" &
+  "var areaCtx=document.getElementById('areaChart');" &
+  "if(areaCtx&&datasets.length){" &
+  "new Chart(areaCtx,{type:'line',data:{labels:labels,datasets:datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top',align:'end',labels:{color:'#F8FAFC',font:{size:11,family:'Inter',weight:'600'},boxWidth:12,boxHeight:12,padding:14,usePointStyle:true}},tooltip:{backgroundColor:'rgba(10,22,40,.96)',padding:12,titleColor:'#FBBF24',bodyColor:'#F8FAFC',borderColor:'rgba(251,191,36,.4)',borderWidth:1,titleFont:{weight:'700',size:12},bodyFont:{size:12},cornerRadius:8,displayColors:true,usePointStyle:true,callbacks:{label:function(c){return ' '+c.dataset.label+': $'+(c.parsed.y/1000000).toFixed(1)+'M';}}}},scales:{x:{grid:{color:'rgba(255,255,255,.04)',drawBorder:false},ticks:{color:'rgba(248,250,252,.55)',font:{size:10,family:'Inter',weight:'500'}}},y:{grid:{color:'rgba(255,255,255,.04)',drawBorder:false},ticks:{color:'rgba(248,250,252,.42)',font:{size:10,family:'Inter'},callback:function(v){return '$'+(v/1000000).toFixed(0)+'M';}}}}}});" &
+  "}" &
+
+  "var donutData=[" & FORMAT(_dArr,"0") & "," & FORMAT(_dVnt,"0") & "];" &
+  "var donutCtx=document.getElementById('donutChart');" &
+  "if(donutCtx){" &
+  "new Chart(donutCtx,{type:'doughnut',data:{labels:['Arriendos','Ventas'],datasets:[{data:donutData,backgroundColor:['#4A90E2','#FBBF24'],borderColor:'#0A1628',borderWidth:4,hoverOffset:14,hoverBorderColor:'#FBBF24'}]},options:{responsive:true,maintainAspectRatio:false,cutout:'68%',plugins:{legend:{position:'bottom',labels:{color:'#F8FAFC',font:{size:11,family:'Inter',weight:'600'},padding:14,boxWidth:12,boxHeight:12,usePointStyle:true}},tooltip:{backgroundColor:'rgba(10,22,40,.96)',padding:12,titleColor:'#FBBF24',bodyColor:'#F8FAFC',borderColor:'rgba(251,191,36,.4)',borderWidth:1,cornerRadius:8,callbacks:{label:function(c){var t=c.dataset.data.reduce(function(a,b){return a+b;},0);var p=(c.parsed/t*100).toFixed(1);return ' '+c.label+': $'+(c.parsed/1000000).toFixed(1)+'M ('+p+'%)';}}}}}});" &
+  "}" &
+
+  "}" &
+  "setTimeout(initCharts,400);" &
+  "})();" &
+  "</script>"
+
+  /* ═══════════ HTML ═══════════ */
+  RETURN
+  _css &
+  "<div class='cmd'>" &
+  "<div class='cmd-hdr'>" &
+  "<div>" &
+  "<div class='cmd-eyebrow'><span class='cmd-dot'></span>EN VIVO &middot; " & _anoSel & "</div>" &
+  "<div class='cmd-title'>Command Center</div>" &
+  "<div class='cmd-sub'>REDA3 &middot; Inteligencia comercial en tiempo real</div>" &
+  "</div>" &
+  "<div class='cmd-month-badge'>&#9670; " & _mesNom & " " & _anoSel & "</div>" &
+  "</div>" &
+
+  "<div class='kpi-grid'>" &
+
+  "<div class='kpi kpi-blue'><div class='kpi-head'><div class='kpi-lbl'>Comisi&oacute;n Oficina</div><div class='kpi-icon'>&#10022;</div></div>" &
+  "<div class='kpi-val'>" & FORMAT(_k1y,_fC) & "</div>" &
+  "<div class='kpi-foot'><div class='kpi-delta " & IF(_d1>=0,"up","dn") & "'>" & _d1txt & "</div>" &
+  "<svg class='kpi-spark' id='spark0' viewBox='0 0 100 30' preserveAspectRatio='none'></svg></div></div>" &
+
+  "<div class='kpi kpi-yellow'><div class='kpi-head'><div class='kpi-lbl'>Comisi&oacute;n Asesores</div><div class='kpi-icon'>&#10022;</div></div>" &
+  "<div class='kpi-val'>" & FORMAT(_k2y,_fC) & "</div>" &
+  "<div class='kpi-foot'><div class='kpi-mes-lbl'>Pagado al equipo comercial</div>" &
+  "<svg class='kpi-spark' id='spark1' viewBox='0 0 100 30' preserveAspectRatio='none'></svg></div></div>" &
+
+  "<div class='kpi kpi-blue'><div class='kpi-head'><div class='kpi-lbl'># Negocios</div><div class='kpi-icon'>&#10022;</div></div>" &
+  "<div class='kpi-val'>" & FORMAT(_k3y,_fN) & "</div>" &
+  "<div class='kpi-foot'><div class='kpi-delta " & IF(_d3>=0,"up","dn") & "'>" & _d3txt & "</div>" &
+  "<svg class='kpi-spark' id='spark2' viewBox='0 0 100 30' preserveAspectRatio='none'></svg></div></div>" &
+
+  "<div class='kpi kpi-yellow'><div class='kpi-head'><div class='kpi-lbl'>Valor Inmuebles</div><div class='kpi-icon'>&#10022;</div></div>" &
+  "<div class='kpi-val'>" & FORMAT(_kVy,_fC) & "</div>" &
+  "<div class='kpi-foot'><div class='kpi-delta " & IF(_dV>=0,"up","dn") & "'>" & _dVtxt & "</div>" &
+  "<svg class='kpi-spark' id='spark3' viewBox='0 0 100 30' preserveAspectRatio='none'></svg></div></div>" &
+
+  "<div class='kpi kpi-blue'><div class='kpi-head'><div class='kpi-lbl'>Asesores Productivos</div><div class='kpi-icon'>&#10022;</div></div>" &
+  "<div class='kpi-val'>" & _k5m & "<span class='kpi-val-sub'>/" & _k5act & "</span></div>" &
+  "<div class='kpi-foot'><div class='kpi-delta " & IF(_k5d>=0,"up","dn") & "'>" & _d5txt & "</div>" &
+  "<div class='kpi-bar'><div class='kpi-bar-fill' style='width:" & FORMAT(_k5pct,"0%") & "'></div></div></div>" &
+  "<div class='kpi-mes-lbl'>" & FORMAT(_k5pct,_fP) & " del equipo con comisi&oacute;n</div></div>" &
+
+  "<div class='kpi kpi-yellow'><div class='kpi-head'><div class='kpi-lbl'>Pendiente por Cobrar</div><div class='kpi-icon'>&#10022;</div></div>" &
+  "<div class='kpi-val'>" & FORMAT(_k6val,_fC) & "</div>" &
+  "<div class='kpi-foot'><div class='kpi-delta neutral'>" & _k6cnt & " ventas sin pago</div></div>" &
+  "<div class='kpi-mes-lbl'>Comisi&oacute;n oficina pendiente</div></div>" &
+
+  "</div>" &
+
+  "<div class='chart-row'>" &
+  "<div class='chart-card chart-big'>" &
+  "<div class='chart-hdr'><div class='chart-title'>" & _chartTitle & "</div><div class='chart-sub'>" & _chartSub & "</div></div>" &
+  "<div class='chart-body'><canvas id='areaChart'></canvas></div>" &
+  "</div>" &
+  "<div class='chart-card chart-small'>" &
+  "<div class='chart-hdr'><div class='chart-title'>Mix de negocio</div><div class='chart-sub'>" & _mesNom & " " & _anoSel & " &middot; Arriendos vs Ventas</div></div>" &
+  "<div class='chart-body'><canvas id='donutChart'></canvas></div>" &
+  "</div>" &
+  "</div>" &
+
+  "<div class='alerts-row'>" &
+  "<div class='alert alert-gold'>" &
+  "<div class='alert-icon'>&#9733;</div>" &
+  "<div class='alert-body'><div class='alert-lbl'>Top asesor del mes</div>" &
+  "<div class='alert-val'>" & IF(ISBLANK(_topNom),"Sin datos",_topNom) & "</div>" &
+  "<div class='alert-sub'>Comisi&oacute;n: " & FORMAT(_topVal+0,_fC) & "</div></div></div>" &
+
+  "<div class='alert " & IF(_sinAcc>0,"alert-red","alert-green") & "'>" &
+  "<div class='alert-icon'>" & IF(_sinAcc>0,"&#9888;","&#10003;") & "</div>" &
+  "<div class='alert-body'><div class='alert-lbl'>Sin acciones este mes</div>" &
+  "<div class='alert-val'>" & _sinAcc & " asesores</div>" &
+  "<div class='alert-sub'>" & IF(_sinAcc>0,"Requieren seguimiento","Todo el equipo reporta") & "</div></div></div>" &
+
+  "<div class='alert alert-blue'>" &
+  "<div class='alert-icon'>&#9201;</div>" &
+  "<div class='alert-body'><div class='alert-lbl'>Pendiente por cobrar</div>" &
+  "<div class='alert-val'>" & _k6cnt & " ventas</div>" &
+  "<div class='alert-sub'>" & FORMAT(_k6val,_fC) & " en comisiones</div></div></div>" &
+  "</div>" &
+
+  "<div class='cmd-foot'>" &
+  "<div class='foot-note'>Actualizado " & FORMAT(_hoy,"dd/mm/yyyy") & " &middot; COP &middot; REDA3 Commercial Intelligence</div>" &
+  "<div class='foot-brand'>C O M M A N D &middot; C E N T E R</div>" &
+  "</div>" &
+  "</div>" &
+  _js
