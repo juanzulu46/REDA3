@@ -1925,6 +1925,171 @@ function corregirTope12Meses_(aplicar) {
 function verTope12Meses() { return corregirTope12Meses_(false); }
 function aplicarTope12Meses() { return corregirTope12Meses_(true); }
 
+// ===== ASESOR DUPLICADO: Gloria Lema (ASE-011 bueno / ASE-068 duplicado) — ejecutar a mano =====
+// Gloria tenía dos usuarios con la misma cédula. La bonificación de octubre 2026 (BNM-215) se
+// liquidó y cobró el 3-nov con parte de sus datos en ASE-068: quedó PISO 4% = 62.400 cuando con
+// todo unificado es PIEDRA (1/2) = 78.250 + 4% × 2.712.000 = 186.730. liquidarMes no permite
+// re-liquidar un mes ya cobrado, así que esta función:
+//   1. Pasa a ASE-011 lo que siga en ASE-068 (Comisiones, Acciones, Inmuebles.id_asesor_captador).
+//   2. Deja ASE-068 en estado Inactivo (no se borra la fila).
+//   3. Recalcula octubre 2026 de ASE-011 con el MISMO motor de liquidarMes y sobrescribe esa fila
+//      de BonificacionesMes (cobrada_en se conserva). Solo escribe si el total da el esperado.
+// La diferencia (124.330) se gira por fuera del portal. Es idempotente: re-ejecutarla no duplica nada.
+var DUP_GLORIA = { bueno: 'ASE-011', dup: 'ASE-068', anio: 2026, mes: 10, totalEsperado: 186730 };
+function corregirDuplicadoGloria_(aplicar) {
+  var D = DUP_GLORIA;
+  var L = ['=== ASESOR DUPLICADO ' + D.dup + ' → ' + D.bueno + ' ' + (aplicar ? '[APLICAR]' : '[solo informe]') + ' ==='];
+  var filtrosActivos = [];
+  var cambios = []; // { sheet, hoja, fila, col, nuevo, desc }
+
+  function leerTabla(nombre) {
+    var sheet = getSheet(nombre);
+    if (!sheet) throw new Error('La hoja ' + nombre + ' no existe');
+    var f = null;
+    try { f = sheet.getFilter(); } catch (eF) { f = null; }
+    if (f) filtrosActivos.push(nombre);
+    var data = sheet.getDataRange().getValues();
+    return { sheet: sheet, nombre: nombre, data: data, H: data[0] || [] };
+  }
+  function col(t, c) {
+    var i = indiceColumna_(t.H, c);
+    if (i === -1) throw new Error('La hoja ' + t.nombre + ' no tiene la columna ' + c);
+    return i;
+  }
+
+  // Asesores: validar que los dos existen y son la misma persona (misma cédula)
+  var tAse = leerTabla(HOJAS.asesores);
+  var cIdA = col(tAse, 'id_asesor'), cEst = col(tAse, 'estado'), cCed = col(tAse, 'cedula'), cNom = col(tAse, 'nombre');
+  var filaBueno = null, filaDup = null;
+  for (var r = 1; r < tAse.data.length; r++) {
+    var id = String(tAse.data[r][cIdA] || '').trim();
+    if (id === D.bueno) filaBueno = r;
+    if (id === D.dup) filaDup = r;
+  }
+  if (filaBueno === null) throw new Error('No existe ' + D.bueno + ' en Asesores');
+  if (filaDup !== null) {
+    var cedB = String(tAse.data[filaBueno][cCed]).trim(), cedD = String(tAse.data[filaDup][cCed]).trim();
+    if (!cedB || cedB !== cedD) throw new Error('Las cédulas de ' + D.bueno + ' y ' + D.dup + ' no coinciden: no se toca nada');
+    L.push('Asesores: ' + D.bueno + ' "' + tAse.data[filaBueno][cNom] + '" y ' + D.dup + ' "' + tAse.data[filaDup][cNom] + '" · cédula ' + cedB);
+    if (String(tAse.data[filaDup][cEst] || '').toLowerCase() !== 'inactivo') {
+      cambios.push({ sheet: tAse.sheet, hoja: tAse.nombre, fila: filaDup + 1, col: cEst, nuevo: 'Inactivo',
+        desc: D.dup + ' estado ' + tAse.data[filaDup][cEst] + ' → Inactivo' });
+    }
+  } else {
+    L.push('Asesores: ' + D.dup + ' ya no existe en la hoja');
+  }
+
+  // Referencias al código duplicado → código bueno
+  [[HOJAS.comisiones, 'id_asesor', 'id_negocio'], [HOJAS.acciones, 'id_asesor', 'id_accion'],
+   [HOJAS.inmuebles, 'id_asesor_captador', 'id_inmueble']].forEach(function(spec) {
+    var t = leerTabla(spec[0]);
+    var c = col(t, spec[1]), cRef = indiceColumna_(t.H, spec[2]);
+    for (var r = 1; r < t.data.length; r++) {
+      if (String(t.data[r][c] || '').trim() !== D.dup) continue;
+      cambios.push({ sheet: t.sheet, hoja: t.nombre, fila: r + 1, col: c, nuevo: D.bueno,
+        desc: (cRef === -1 ? '' : t.data[r][cRef] + ' · ') + spec[1] + ' ' + D.dup + ' → ' + D.bueno });
+    }
+  });
+  // Si el duplicado tuviera bonificaciones propias, no se fusionan a ciegas: se avisa.
+  var tBon = leerTabla(HOJAS.bonificaciones_mes);
+  var cBA = col(tBon, 'id_asesor');
+  var bonDup = 0;
+  for (var rb = 1; rb < tBon.data.length; rb++) if (String(tBon.data[rb][cBA] || '').trim() === D.dup) bonDup++;
+  if (bonDup) L.push('!! ' + D.dup + ' tiene ' + bonDup + ' fila(s) en BonificacionesMes: revisar a mano (no se tocan).');
+
+  // Recalcular octubre de ASE-011 como si ya estuviera unificado (en memoria)
+  var remap = function(lista, campo) {
+    return lista.map(function(o) {
+      if (String(o[campo] || '').trim() !== D.dup) return o;
+      var c = {}; for (var k in o) c[k] = o[k]; c[campo] = D.bueno; return c;
+    });
+  };
+  var datos = {
+    arriendos: leerHoja(HOJAS.arriendos),
+    ventas: leerHoja(HOJAS.ventas),
+    pagos: leerHoja(HOJAS.pagos),
+    comisiones: remap(leerHoja(HOJAS.comisiones), 'id_asesor'),
+    acciones: remap(leerHoja(HOJAS.acciones), 'id_asesor'),
+    tipos_accion: leerHoja(HOJAS.tipos_accion),
+    bonificaciones: leerHoja(HOJAS.bonificaciones)
+  };
+  var actual = calcularCategoriaMes(D.bueno, D.mes, D.anio, datos);
+  var bases = basesBonificacion_(D.bueno, D.mes, D.anio, datos, actual);
+  var vinc = String(tAse.data[filaBueno][col(tAse, 'vinculacion')] || '').toLowerCase();
+  var factorVinc = vinc === 'empleado' ? (1 / 1.3) : 1;
+  var nuevaBon = {
+    categoria: actual.categoria + (actual.esMedio ? ' (1/2)' : ''),
+    comision_generada: actual.comisionGeneradaOficina,
+    acciones_mes: actual.numAcciones,
+    fijo: bases.fijoBase * factorVinc,
+    pct_variable: bases.pctVariable,
+    variable: bases.variableBase * factorVinc,
+    continuidad: actual.escalon ? (bases.esContinuidad ? 'CONTINUA' : 'INICIAL') : 'N/A'
+  };
+  nuevaBon.total = nuevaBon.fijo + nuevaBon.variable;
+  L.push('Recalculo ' + D.mes + '/' + D.anio + ' de ' + D.bueno + ': ' + nuevaBon.categoria + ' · comisión generada ' +
+    Math.round(nuevaBon.comision_generada) + ' · acciones ' + nuevaBon.acciones_mes + ' · fijo ' + Math.round(nuevaBon.fijo) +
+    ' + variable ' + Math.round(nuevaBon.variable) + ' (' + (nuevaBon.pct_variable * 100) + '%) = ' + Math.round(nuevaBon.total));
+  (actual.detalleNegocios || []).forEach(function(d) {
+    L.push('    ' + d.id_negocio + ' · generado ' + Math.round(d.generado_oficina) + ' · aporte ' + Math.round(d.aporte));
+  });
+
+  var filaBon = null;
+  for (var rb2 = 1; rb2 < tBon.data.length; rb2++) {
+    var fb = tBon.data[rb2];
+    if (String(fb[cBA] || '').trim() === D.bueno && parseInt(fb[col(tBon, 'año')], 10) === D.anio &&
+        parseInt(fb[col(tBon, 'mes')], 10) === D.mes) { filaBon = rb2; break; }
+  }
+  var totalCuadra = Math.abs(nuevaBon.total - D.totalEsperado) < 1;
+  if (filaBon === null) {
+    L.push('!! No hay fila de ' + D.mes + '/' + D.anio + ' para ' + D.bueno + ' en BonificacionesMes');
+  } else {
+    var fBon = tBon.data[filaBon];
+    var anterior = Number(fBon[col(tBon, 'total')]) || 0;
+    L.push('BonificacionesMes fila ' + (filaBon + 1) + ' (' + fBon[col(tBon, 'id_bonmes')] + '): ' + fBon[col(tBon, 'categoria')] +
+      ' · total ' + Math.round(anterior) + ' → ' + Math.round(nuevaBon.total) + ' · diferencia a girar ' + Math.round(nuevaBon.total - anterior) +
+      (fBon[col(tBon, 'cobrada_en')] ? ' · (cobrada_en se conserva)' : ''));
+    if (!totalCuadra) {
+      L.push('!! El total recalculado no es ' + D.totalEsperado + ': NO se sobrescribe la bonificación. Revisar antes de seguir.');
+    } else if (Math.abs(anterior - nuevaBon.total) >= 1) {
+      Object.keys(nuevaBon).forEach(function(k) {
+        cambios.push({ sheet: tBon.sheet, hoja: tBon.nombre, fila: filaBon + 1, col: col(tBon, k), nuevo: nuevaBon[k], desc: null });
+      });
+    } else {
+      L.push('La bonificación ya estaba corregida.');
+    }
+  }
+
+  L.push('Cambios pendientes (' + cambios.length + '):');
+  cambios.forEach(function(c) { if (c.desc) L.push('  ' + c.hoja + ' fila ' + c.fila + ' · ' + c.desc); });
+  if (cambios.some(function(c){ return c.hoja === HOJAS.bonificaciones_mes; })) L.push('  BonificacionesMes fila ' + (filaBon + 1) + ' · 8 campos de la liquidación');
+  L.push('Filtros activos: ' + (filtrosActivos.length ? '!! ' + filtrosActivos.join(', ') : 'ninguno'));
+
+  if (!aplicar) {
+    L.push('Nada se modificó. Ejecuta aplicarDuplicadoGloria() para aplicar.');
+  } else if (filtrosActivos.length) {
+    L.push('!! Hay filtros activos: ejecuta quitarFiltrosHojas() y vuelve a intentar. Nada se modificó.');
+  } else if (!cambios.length) {
+    L.push('No hay nada que cambiar.');
+  } else {
+    cambios.forEach(function(c){ c.sheet.getRange(c.fila, c.col + 1).setValue(c.nuevo); });
+    SpreadsheetApp.flush();
+    var ok = 0, fallidas = [];
+    cambios.forEach(function(c){
+      var leido = c.sheet.getRange(c.fila, c.col + 1).getValue();
+      var igual = typeof c.nuevo === 'number' ? Math.abs(Number(leido) - c.nuevo) < 0.01 : String(leido) === String(c.nuevo);
+      if (igual) ok++; else fallidas.push(c.hoja + ' fila ' + c.fila + ' col ' + (c.col + 1) + ' (leído: ' + leido + ')');
+    });
+    invalidarCacheHojas([HOJAS.asesores, HOJAS.comisiones, HOJAS.acciones, HOJAS.inmuebles, HOJAS.bonificaciones_mes]);
+    L.push('APLICADO → verificadas ' + ok + '/' + cambios.length + (fallidas.length ? ' · !! NO verificadas: ' + fallidas.join(', ') : ''));
+  }
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+function verDuplicadoGloria() { return corregirDuplicadoGloria_(false); }
+function aplicarDuplicadoGloria() { return corregirDuplicadoGloria_(true); }
+
 // ===== MARCA MASIVA DE COMISIONES PAGADAS (ejecutar a mano desde el editor de GAS) =====
 // Escribe varias filas de una hoja de un solo golpe (una llamada setValues por columna
 // en vez de una por fila): para 200 arriendos la diferencia es de minutos a segundos.
