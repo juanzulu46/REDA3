@@ -54,8 +54,12 @@ Prueba local en Node con hojas simuladas: 42/42 (cobro directo no liquida, permi
 liquidación que conserva lo cobrado, re-liquidación sin duplicar, cobro del valor liquidado, cruce de año).
 La página no se probó en navegador: solo sintaxis.
 
+## Cierre
+
+- Deploy hecho por el usuario el mismo 1-dic-2026; confirmó que noviembre ya sale como PRELIMINAR.
+- Decisión del usuario: "Cobrar" **se queda** abriéndose desde el último día del mes (no pasa al día 1
+  del mes siguiente). Si un asesor cobra temprano y necesita reenviar, se borra su fila del mes.
+
 ## Pendiente
 
-- Deploy manual: pegar `apps_script.js` y `asesor.html`, nueva versión sobre la implementación en uso.
-- Decidir si "Cobrar" debe abrirse el día 1 del mes siguiente en vez del último día del mes.
 - `AJUSTE_CONTINUIDAD_2026_07` sigue sin eliminar.
