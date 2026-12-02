@@ -725,7 +725,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
   <div class="fcard" id="cardLiquidar" style="display:none">
     <div class="fcard-hd">
       <h3>Calcular bonificaciones del mes</h3>
-      <p>Esta acci&oacute;n calcula la <strong>categor&iacute;a</strong> de cada asesor (Bronce, Plata, Oro, Diamante&hellip;) seg&uacute;n lo que vendi&oacute; o arrend&oacute; en el mes seleccionado, y guarda cu&aacute;nto se le debe pagar de bonificaci&oacute;n. Si ya hab&iacute;a liquidaci&oacute;n para ese mes, se sobrescribe (solo se permite si nadie ha cobrado el mes).</p>
+      <p>Esta acci&oacute;n calcula la <strong>categor&iacute;a</strong> de cada asesor (Bronce, Plata, Oro, Diamante&hellip;) seg&uacute;n lo que vendi&oacute; o arrend&oacute; en el mes seleccionado, y guarda cu&aacute;nto se le debe pagar de bonificaci&oacute;n. Si ya hab&iacute;a liquidaci&oacute;n para ese mes, se sobrescribe. Los asesores que ya enviaron su cuenta de cobro se conservan tal como cobraron.</p>
     </div>
     <div class="fcard-bd">
       <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -3815,7 +3815,7 @@ async function liquidarBonificaciones() {
   const anio = readInt('liqAnio');
   const mes = parseInt(document.getElementById('liqMes').value, 10);
   if (!anio || !mes) { toast('Indica año y mes','er'); return; }
-  if (!confirm('Liquidar bonificaciones de ' + mes + '/' + anio + '? Sobrescribe si ya existía.')) return;
+  if (!confirm('¿Liquidar bonificaciones de ' + mes + '/' + anio + '?\n\nSe recalcula a todos los asesores con los datos de hoy. Los que ya enviaron su cuenta de cobro de ese mes se conservan tal como cobraron.')) return;
   btn.disabled = true; btn.textContent = 'Liquidando...';
   status.textContent = '';
   try {
@@ -3826,6 +3826,7 @@ async function liquidarBonificaciones() {
         ? ' <span style="color:#10b981">· informe enviado a gerencia y dirección comercial</span>'
         : (r.correo_error ? ' <span style="color:#ef4444">· correo NO enviado: ' + r.correo_error + '</span>' : '');
       status.innerHTML = '<span style="color:#10b981">✓ ' + r.filas_escritas + ' liquidaciones escritas</span>' +
+        (r.conservadas ? ' <span style="color:#555">· ' + r.conservadas + ' ya cobradas se conservaron</span>' : '') +
         (errs ? ' <span style="color:#ef4444">(' + errs + ' errores)</span>' : '') + correoTxt;
       toast('Liquidación completada: ' + r.filas_escritas + ' asesores' + (r.correo_enviado ? ' · informe enviado' : ''));
     } else {
@@ -3855,6 +3856,11 @@ async function cargarBonificacionesAsesores() {
       const estadoBadge = r.liquidado
         ? '<span style="background:#dcfce7;color:#15803d;font-weight:700;font-size:11px;padding:3px 8px;border-radius:5px">LIQUIDADO</span>'
         : '<span style="background:#fef3c7;color:#b45309;font-weight:700;font-size:11px;padding:3px 8px;border-radius:5px">PRELIMINAR (sin liquidar)</span>';
+      // Consultar aqu\í NO liquida. Que un asesor env\íe su cuenta de cobro tampoco: el mes
+      // solo queda LIQUIDADO cuando el gerente pulsa "Liquidar mes".
+      const nCob = Number(r.cobradas)||0;
+      const cobradasTxt = nCob
+        ? '<span style="color:#15803d;font-size:12px;font-weight:600">'+nCob+(nCob===1?' asesor ya envi&oacute;':' asesores ya enviaron')+' su cuenta de cobro</span>' : '';
       const filasHTML = conBono.map(f=>{
         const cobradaTxt = f.cobrada ? ' <span style="color:#10b981;font-size:10px;font-weight:700">✓ cobrada</span>' : '';
         const contTxt = f.continuidad==='CONTINUA' ? '5% continuidad' : (f.pct_variable>0 ? (f.pct_variable*100).toFixed(0)+'%' : '—');
@@ -3881,8 +3887,8 @@ async function cargarBonificacionesAsesores() {
             }).join('')+
             '</tbody><tfoot><tr style="font-weight:700;border-top:1px solid var(--g300)"><td colspan="5" style="padding:4px 6px;text-align:right">Total generado a la oficina:</td><td style="padding:4px 6px;text-align:right">'+fmtP(totalAporte)+'</td></tr></tfoot></table>'
           : '<div style="padding:8px;color:var(--g400)">Sin negocios que aporten este mes</div>';
-        const notaDet = (f.detalle_recalculado && r.liquidado)
-          ? '<div style="font-size:10px;color:var(--g400);margin-top:4px">Detalle recalculado en vivo (informativo); los valores oficiales son los de la liquidaci&oacute;n.</div>' : '';
+        const notaDet = f.detalle_recalculado
+          ? '<div style="font-size:10px;color:var(--g400);margin-top:4px">Detalle recalculado en vivo (informativo); los valores oficiales son los '+(f.liquidado?'de la liquidaci&oacute;n':'de la cuenta de cobro que ya envi&oacute; el asesor')+'.</div>' : '';
         const resumenMini = '<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:var(--g600);margin-bottom:2px">'+
           '<span><strong>Categor&iacute;a:</strong> '+f.categoria+'</span>'+
           '<span><strong>Vinculaci&oacute;n:</strong> '+(f.vinculacion||'&mdash;')+'</span>'+
@@ -3904,7 +3910,7 @@ async function cargarBonificacionesAsesores() {
           '<td colspan="8" style="padding:10px 14px">'+resumenMini+negociosHTML+notaDet+'</td></tr>';
       }).join('');
       cont.innerHTML =
-        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:13px">'+estadoBadge+
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:13px">'+estadoBadge+cobradasTxt+
         '<span style="color:var(--g600)">'+conBono.length+' asesores con bonificaci&oacute;n'+(sinBono?' · '+sinBono+' sin bonificaci&oacute;n':'')+'</span>'+
         '<span style="color:var(--g400);font-size:11px">Haz clic en un asesor para ver el detalle de su bonificaci&oacute;n</span></div>'+
         '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px">'+
@@ -4504,12 +4510,12 @@ async function eliminarAccion(idAccion,btn){
   btn.disabled=false; btn.textContent=orig;
 }
 
-async function cobrarBonificacion(mes, btn){
-  if(!confirm('Se generará la cuenta de cobro de bonificación (PDF con detalle de negocios y liquidación) y se enviará al gerente y a la dirección comercial, con copia a tu correo. ¿Continuar?')) return;
+async function cobrarBonificacion(mes, anio, btn){
+  if(!confirm('Se generará la cuenta de cobro de bonificación (PDF con detalle de negocios y liquidación) y se enviará al gerente y a la dirección comercial, con copia a tu correo. Solo se puede enviar una vez por mes. ¿Continuar?')) return;
   const original = btn.textContent;
   btn.disabled = true; btn.textContent = 'Enviando...';
   try{
-    const r = await apiPost({ action:'cobrar_bonificacion', id_asesor: asesorActual.id_asesor, mes: mes });
+    const r = await apiPost({ action:'cobrar_bonificacion', id_asesor: asesorActual.id_asesor, mes: mes, ['año']: anio });
     if (r && r.ok) {
       toast(r.mensaje || 'Bonificaci\u00f3n enviada');
       btn.textContent = 'Enviada \u2713';
@@ -4548,13 +4554,18 @@ async function imprimirCuentaCobro(tipo, idNegocio, btn){
 }
 
 // ===== BONIFICACIONES =====
-async function cargarBonificaciones(mes) {
+// El a\ño se elige junto al mes (a\ño en curso o el anterior): antes se asum\ía siempre el
+// a\ño en curso y en enero no se pod\ía ver ni cobrar diciembre.
+async function cargarBonificaciones(mes, anio) {
   const cont = document.getElementById('bonContent');
+  const anioHoy = (new Date()).getFullYear();
   mes = parseInt(mes, 10);
+  anio = parseInt(anio, 10);
   if (!mes) mes = (new Date()).getMonth() + 1;
+  if (!anio) anio = anioHoy;
   cont.innerHTML = '<div class="loading"><span class="spinner"></span> Cargando bonificaci&oacute;n...</div>';
   try {
-    const r = await apiGet({ action: 'mis_bonificaciones', id_asesor: asesorActual.id_asesor, mes: mes, ['año']: (new Date()).getFullYear() });
+    const r = await apiGet({ action: 'mis_bonificaciones', id_asesor: asesorActual.id_asesor, mes: mes, ['año']: anio });
     if (!r || !r.ok) { cont.innerHTML = '<div class="neg-empty">Error: '+(r&&r.error||'desconocido')+'</div>'; return; }
 
     const cat = r.categoria || 'ARENA MOVEDIZA';
@@ -4571,17 +4582,25 @@ async function cargarBonificaciones(mes) {
     let html = `
       <div class="bon-mes-sel">
         <label style="font-size:13px;font-weight:600">Mes:</label>
-        <select id="bonMesSel" onchange="cargarBonificaciones(this.value)">
+        <select id="bonMesSel" onchange="cargarBonificaciones(this.value, document.getElementById('bonAnioSel').value)">
           ${[1,2,3,4,5,6,7,8,9,10,11,12].map(m=>'<option value="'+m+'"'+(m===mes?' selected':'')+'>'+meses[m]+'</option>').join('')}
         </select>
+        <select id="bonAnioSel" onchange="cargarBonificaciones(document.getElementById('bonMesSel').value, this.value)">
+          ${[anioHoy-1, anioHoy].map(a=>'<option value="'+a+'"'+(a===anio?' selected':'')+'>'+a+'</option>').join('')}
+        </select>
+        ${r.cobrada
+          ? '<span style="background:#dcfce7;color:#15803d;font-weight:700;font-size:11px;padding:3px 8px;border-radius:5px">CUENTA DE COBRO ENVIADA</span>'
+          : (r.liquidado
+            ? '<span style="background:#dbeafe;color:#1d4ed8;font-weight:700;font-size:11px;padding:3px 8px;border-radius:5px">LIQUIDADA POR GERENCIA</span>'
+            : '<span style="background:#fef3c7;color:#b45309;font-weight:700;font-size:11px;padding:3px 8px;border-radius:5px" title="Se recalcula con los negocios y acciones registrados hasta hoy">PRELIMINAR</span>')}
       </div>
       <div class="bon-hero cat-${catKey}">
-        <div class="bon-mes">Bonificaci&oacute;n de ${meses[mes]}</div>
+        <div class="bon-mes">Bonificaci&oacute;n de ${meses[mes]} ${anio}</div>
         <div class="bon-cat">${catLabel}</div>
         <div class="bon-total">${fmtP(r.bonificacion_total)}</div>
         ${r.vinculacion ? '<div style="font-size:11px;opacity:0.85;margin-top:4px">Vinculaci&oacute;n: <strong>'+r.vinculacion+'</strong>'+(r.factor_vinculacion<1?' (total &divide; 1.3)':'')+'</div>' : ''}
         ${continuidadLabel ? '<div style="font-size:12px;opacity:0.85;margin-top:6px">'+continuidadLabel+'</div>' : ''}
-        ${(()=>{const hoy=new Date();const mesActual=hoy.getMonth()+1;const ultimoDia=new Date(hoy.getFullYear(),mesActual,0).getDate();const cerrado=mes<mesActual||(mes===mesActual&&hoy.getDate()===ultimoDia);const cobrable=cerrado&&r.bonificacion_total>0;if(cobrable)return '<div style="margin-top:14px"><button class="btn btn-cc" style="background:#fff;color:#0b3a6b;font-weight:700;padding:10px 22px;font-size:13px" title="Generar PDF y enviar al gerente la cuenta de cobro de tu bonificaci&oacute;n del mes" onclick="cobrarBonificacion('+mes+',this)">Cobrar mi bonificaci&oacute;n del mes</button></div>';if(!cerrado)return '<div style="font-size:11px;opacity:0.75;margin-top:10px">Disponible para cobrar desde el &uacute;ltimo d&iacute;a del mes</div>';if(r.bonificacion_total<=0)return '<div style="font-size:11px;opacity:0.75;margin-top:10px">Sin bonificaci&oacute;n para cobrar este mes</div>';return ''})()}
+        ${(()=>{const hoy=new Date();const mesActual=hoy.getMonth()+1;const ultimoDia=new Date(hoy.getFullYear(),mesActual,0).getDate();const per=anio*100+mes,act=hoy.getFullYear()*100+mesActual;const cerrado=per<act||(per===act&&hoy.getDate()===ultimoDia);if(r.cobrada){const fc=r.cobrada_en?new Date(r.cobrada_en):null;const fcTxt=(fc&&!isNaN(fc.getTime()))?' el '+fc.toLocaleDateString('es-CO'):'';return '<div style="font-size:12px;opacity:0.9;margin-top:12px;font-weight:600">&#10003; Ya enviaste la cuenta de cobro de este mes'+fcTxt+'. El valor mostrado es el que cobraste.</div>';}const cobrable=cerrado&&r.bonificacion_total>0;if(cobrable)return '<div style="margin-top:14px"><button class="btn btn-cc" style="background:#fff;color:#0b3a6b;font-weight:700;padding:10px 22px;font-size:13px" title="Generar PDF y enviar al gerente la cuenta de cobro de tu bonificaci&oacute;n del mes" onclick="cobrarBonificacion('+mes+','+anio+',this)">Cobrar mi bonificaci&oacute;n del mes</button></div>';if(!cerrado)return '<div style="font-size:11px;opacity:0.75;margin-top:10px">Disponible para cobrar desde el &uacute;ltimo d&iacute;a del mes</div>';if(r.bonificacion_total<=0)return '<div style="font-size:11px;opacity:0.75;margin-top:10px">Sin bonificaci&oacute;n para cobrar este mes</div>';return ''})()}
       </div>
       <div class="bon-grid">
         <div class="bon-stat"><div class="bs-label">Comisi&oacute;n generada a oficina</div><div class="bs-val">${fmtP(r.comision_generada_oficina)}</div></div>

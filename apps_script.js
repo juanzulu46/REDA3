@@ -2818,6 +2818,70 @@ function basesBonificacion_(idAsesor, mes, anio, datos, actual) {
   };
 }
 
+// ===== LIQUIDADO vs COBRADO (1-dic-2026) =====
+// En BonificacionesMes hay filas de DOS orígenes:
+//   - liquidación del gerente (liquidarMes): una fila por asesor activo, sin cobrada_en;
+//   - cobro directo: el asesor pulsó "Cobrar" sin que el mes estuviera liquidado, y
+//     cobrar_bonificacion creó la fila con calculado_en = cobrada_en (el mismo instante).
+// Un mes está LIQUIDADO solo si el gerente lo liquidó. Que un asesor cobre NO liquida el
+// mes: antes bastaba una fila de cobro para que Gestión mostrara "LIQUIDADO" (noviembre
+// 2026: 5 cobros del día 30 y la dirección creyó que había liquidado a todo el equipo).
+function instanteDe_(v) {
+  if (v === '' || v === null || v === undefined) return NaN;
+  return (v instanceof Date) ? v.getTime() : new Date(v).getTime();   // leerHojaCache devuelve texto ISO
+}
+function esCobroDirecto_(b) {
+  if (!b || !b.cobrada_en) return false;
+  var tCalc = instanteDe_(b.calculado_en), tCob = instanteDe_(b.cobrada_en);
+  if (isNaN(tCalc) || isNaN(tCob)) return false;
+  return Math.abs(tCalc - tCob) <= 2000;
+}
+
+// Fila con la que el gerente liquidó a ese asesor en ese mes (cobrada o no), o null si el mes
+// no está liquidado para él. Las filas de cobro directo no cuentan.
+function filaLiquidada_(idAsesor, anio, mes, filas) {
+  var f = (filas || []).find(function(b) {
+    return b.id_asesor === idAsesor
+      && parseInt(b['año'], 10) === anio
+      && parseInt(b.mes, 10) === mes
+      && !esCobroDirecto_(b);
+  });
+  return f || null;
+}
+
+// Valores guardados en una fila de BonificacionesMes, en la forma que usan mis_bonificaciones
+// y cobrar_bonificacion. fijo/variable/total ya traen aplicado el factor de vinculación.
+function valoresDeFila_(liq) {
+  var label = String(liq.categoria || '').toUpperCase().trim();
+  var esMedio = /\(1\/2\)\s*$/.test(label);
+  var categoria = label.replace(/\s*\(1\/2\)\s*$/, '').trim();
+  return {
+    categoria: categoria,
+    esMedio: esMedio,
+    esPiso4: categoria === 'PISO 4%',
+    comisionGenerada: numVal(liq.comision_generada),
+    numAcciones: numVal(liq.acciones_mes),
+    fijo: numVal(liq.fijo),
+    pctVariable: numVal(liq.pct_variable),
+    variable: numVal(liq.variable),
+    total: numVal(liq.total),
+    esContinuidad: String(liq.continuidad || '').toUpperCase() === 'CONTINUA'
+  };
+}
+
+// ¿Ya se puede cobrar la bonificación de ese mes/año? Un mes pasa a cobrable en su ÚLTIMO
+// día; los meses anteriores (también los de años anteriores: diciembre se cobra en enero)
+// siempre lo son; los futuros nunca.
+function periodoCobrable_(anio, mes, hoy) {
+  anio = parseInt(anio, 10); mes = parseInt(mes, 10);
+  if (!anio || !mes || mes < 1 || mes > 12) return false;
+  var anioHoy = hoy.getFullYear(), mesHoy = hoy.getMonth() + 1;
+  var periodo = anio * 100 + mes, actual = anioHoy * 100 + mesHoy;
+  if (periodo < actual) return true;
+  if (periodo > actual) return false;
+  return hoy.getDate() === new Date(anioHoy, mesHoy, 0).getDate();
+}
+
 // Decora el detalle por negocio de calcularCategoriaMes con nombre de inmueble
 // y participantes (asesores con comisión no anulada). Compartido por
 // mis_bonificaciones y bonificaciones_asesores.
@@ -2876,38 +2940,53 @@ function liquidarMes(anio, mes) {
     return String(a.estado || '').toLowerCase() === 'activo';
   });
 
-  // Borrar filas existentes del periodo (sobreescritura)
+  // Filas que ya existen del periodo. (1-dic-2026) Antes, si UN asesor ya había cobrado, la
+  // liquidación completa se rechazaba; como el asesor puede cobrar desde el último día del
+  // mes, el gerente no pudo volver a liquidar desde agosto de 2026. Ahora:
+  //   - fila COBRADA      → se conserva tal cual (ya salió su cuenta de cobro en PDF);
+  //   - fila sin cobrar   → se sobrescribe en su sitio con el cálculo nuevo;
+  //   - asesor sin fila   → se agrega.
   asegurarColumnaCobradaEn();
-  var existentes = leerHoja(HOJAS.bonificaciones_mes);
-
-  // Bloquear re-liquidación si alguna fila del periodo ya fue cobrada
-  // (los PDFs ya enviados quedarían desincronizados con la nueva liquidación)
-  var yaCobradas = existentes.filter(function(row){
-    return parseInt(row['año'], 10) === anio
-      && parseInt(row.mes, 10) === mes
-      && row.cobrada_en;
+  var existentes = leerHoja(HOJAS.bonificaciones_mes).filter(function(row){
+    return parseInt(row['año'], 10) === anio && parseInt(row.mes, 10) === mes;
   });
-  if (yaCobradas.length > 0) {
-    var idsCobrados = yaCobradas.map(function(r){ return r.id_asesor; }).join(', ');
-    throw new Error('No se puede re-liquidar ' + mes + '/' + anio + ': ya hay bonificaciones cobradas por: ' + idsCobrados);
-  }
-
-  var filasABorrar = [];
-  existentes.forEach(function(row, idx) {
-    if (parseInt(row['año'], 10) === anio && parseInt(row.mes, 10) === mes) {
-      filasABorrar.push(idx + 2); // +2: 1 por header, 1 por índice base 0
+  var cobradaDe = {};      // id_asesor → fila cobrada (intocable)
+  var pendientesDe = {};   // id_asesor → [filas sin cobrar]
+  existentes.forEach(function(row){
+    if (row.cobrada_en) { if (!cobradaDe[row.id_asesor]) cobradaDe[row.id_asesor] = row; return; }
+    if (!String(row.id_bonmes || '').trim()) {
+      throw new Error('Hay una fila de ' + mes + '/' + anio + ' sin id_bonmes en BonificacionesMes (asesor ' +
+        row.id_asesor + '). Corrígela en la hoja antes de liquidar; no se modificó nada.');
     }
+    (pendientesDe[row.id_asesor] = pendientesDe[row.id_asesor] || []).push(row);
   });
-  // Borrar de abajo hacia arriba para no corromper los índices
-  filasABorrar.sort(function(a,b){ return b - a; });
-  filasABorrar.forEach(function(nroFila){ hoja.deleteRow(nroFila); });
 
   var filasEscritas = 0;
   var errores = [];
   var filasReporte = []; // detalle por asesor para el PDF que se envía por correo
   var ahora = new Date();
+  var nombreDe = {};
+  leerHoja(HOJAS.asesores).forEach(function(a){ nombreDe[a.id_asesor] = a.nombre; });
+
+  // Las cobradas van al informe con los valores con los que se cobraron.
+  var conservadas = 0;
+  Object.keys(cobradaDe).forEach(function(idA){
+    var c = cobradaDe[idA];
+    conservadas++;
+    filasReporte.push({
+      nombre: (nombreDe[idA] || idA) + ' (ya cobrada)',
+      categoria: String(c.categoria || ''),
+      comision_generada: numVal(c.comision_generada),
+      acciones: numVal(c.acciones_mes),
+      fijo: numVal(c.fijo),
+      variable: numVal(c.variable),
+      total: numVal(c.total),
+      continuidad: String(c.continuidad || '')
+    });
+  });
 
   asesores.forEach(function(asesor) {
+    if (cobradaDe[asesor.id_asesor]) return;   // ya cobró: su fila no se toca
     try {
       var actual = calcularCategoriaMes(asesor.id_asesor, mes, anio, datos);
 
@@ -2927,12 +3006,7 @@ function liquidarMes(anio, mes) {
         ? (esContinuidad ? 'CONTINUA' : 'INICIAL')
         : 'N/A';
 
-      agregarFila(HOJAS.bonificaciones_mes, COLUMNAS.bonificaciones_mes, {
-        id_bonmes: siguienteId(HOJAS.bonificaciones_mes, 'BNM'),
-        id_asesor: asesor.id_asesor,
-        'año': anio,
-        mes: mes,
-        fecha: new Date(anio, mes - 1, 1),
+      var valoresFila = {
         categoria: categoriaLabel,
         comision_generada: actual.comisionGeneradaOficina,
         acciones_mes: actual.numAcciones,
@@ -2942,7 +3016,21 @@ function liquidarMes(anio, mes) {
         total: fijo + variable,
         continuidad: continuidadLabel,
         calculado_en: ahora
-      });
+      };
+      var previas = pendientesDe[asesor.id_asesor] || [];
+      if (previas.length) {
+        // Re-liquidación: se sobrescribe la fila que ya tenía (conserva su id_bonmes).
+        actualizarFila(HOJAS.bonificaciones_mes, 'id_bonmes', String(previas[0].id_bonmes).trim(), valoresFila);
+        previas[0]._usada = true;
+      } else {
+        agregarFila(HOJAS.bonificaciones_mes, COLUMNAS.bonificaciones_mes, Object.assign({
+          id_bonmes: siguienteId(HOJAS.bonificaciones_mes, 'BNM'),
+          id_asesor: asesor.id_asesor,
+          'año': anio,
+          mes: mes,
+          fecha: new Date(anio, mes - 1, 1)
+        }, valoresFila));
+      }
       filasEscritas++;
       filasReporte.push({
         nombre: asesor.nombre || asesor.id_asesor,
@@ -2959,9 +3047,23 @@ function liquidarMes(anio, mes) {
     }
   });
 
+  // Filas sin cobrar que sobran: de un asesor que ya no está activo, o repetidas del mismo
+  // asesor. Se borran por id con el borrado verificado (quita filtros y relee la hoja).
+  Object.keys(pendientesDe).forEach(function(idA){
+    pendientesDe[idA].forEach(function(row){
+      if (row._usada) return;
+      try {
+        borrarFilasPorColumna_(HOJAS.bonificaciones_mes, 'id_bonmes', String(row.id_bonmes).trim());
+      } catch (errB) {
+        errores.push({ id_asesor: idA, error: 'No se pudo borrar la fila sobrante ' + row.id_bonmes + ': ' + errB.message });
+      }
+    });
+  });
+
   return {
     ok: true,
     filas_escritas: filasEscritas,
+    conservadas: conservadas,
     asesores_procesados: asesores.length,
     errores: errores,
     filas_reporte: filasReporte,
@@ -3346,15 +3448,37 @@ function dispatchGet(params) {
         actual.detalleNegocios, datosBon.comisiones,
         leerHojaCache(HOJAS.inmuebles), leerHojaCache(HOJAS.asesores));
 
+      // Estado del mes para este asesor. Si ya hay fila guardada (el gerente liquidó, o el
+      // asesor ya cobró), lo que se muestra es LO GUARDADO: es lo que se paga. El cálculo en
+      // vivo solo aplica mientras el mes sigue preliminar.
+      var filasMesB = leerHojaCache(HOJAS.bonificaciones_mes).filter(function(b){
+        return b.id_asesor === idAsesorB && parseInt(b['año'], 10) === anioB && parseInt(b.mes, 10) === mesB;
+      });
+      var filaCobradaB = filasMesB.find(function(b){ return !!b.cobrada_en; }) || null;
+      var filaLiqB = filaLiquidada_(idAsesorB, anioB, mesB, filasMesB);
+      var filaOficialB = filaCobradaB || filaLiqB;
+      var catB = actual.categoria, esMedioB = actual.esMedio, esPiso4B = actual.esPiso4;
+      var comGenB = actual.comisionGeneradaOficina, numAccB = actual.numAcciones;
+      if (filaOficialB) {
+        var vB = valoresDeFila_(filaOficialB);
+        catB = vB.categoria; esMedioB = vB.esMedio; esPiso4B = vB.esPiso4;
+        comGenB = vB.comisionGenerada; numAccB = vB.numAcciones;
+        fijo = vB.fijo; variable = vB.variable; bonificacionTotal = vB.total;
+        pctVariable = vB.pctVariable; esContinuidad = vB.esContinuidad;
+        fijoBase = factorVinc ? fijo / factorVinc : fijo;
+        variableBase = factorVinc ? variable / factorVinc : variable;
+      }
+
       return jsonResponse({
         ok: true,
         mes: mesB,
-        comision_generada_oficina: actual.comisionGeneradaOficina,
+        'año': anioB,
+        comision_generada_oficina: comGenB,
         total_recibido: actual.totalRecibido,
-        num_acciones: actual.numAcciones,
-        categoria: actual.categoria,
-        es_medio: actual.esMedio,
-        es_piso4: actual.esPiso4,
+        num_acciones: numAccB,
+        categoria: catB,
+        es_medio: esMedioB,
+        es_piso4: esPiso4B,
         bonificacion_fija: fijo,
         bonificacion_variable: variable,
         bonificacion_total: bonificacionTotal,
@@ -3366,6 +3490,10 @@ function dispatchGet(params) {
         pct_variable: pctVariable,
         es_continuidad: esContinuidad,
         categoria_mes_anterior: catAnterior,
+        liquidado: !!filaLiqB,
+        cobrada: !!filaCobradaB,
+        cobrada_en: filaCobradaB ? filaCobradaB.cobrada_en : '',
+        cobrable: periodoCobrable_(anioB, mesB, new Date()),
         detalle: detalleBon
       });
     }
@@ -3417,7 +3545,7 @@ function dispatchGet(params) {
             acciones: Number(liq.acciones_mes) || 0, pct_variable: Number(liq.pct_variable) || 0,
             fijo: Number(liq.fijo) || 0, variable: Number(liq.variable) || 0,
             total: Number(liq.total) || 0, continuidad: liq.continuidad || '',
-            liquidado: true, cobrada: !!liq.cobrada_en,
+            liquidado: !esCobroDirecto_(liq), guardado: true, cobrada: !!liq.cobrada_en,
             detalle: detalleLiq, detalle_recalculado: true
           };
         }
@@ -3432,15 +3560,18 @@ function dispatchGet(params) {
           fijo: basesBA.fijoBase * factorBA, variable: basesBA.variableBase * factorBA,
           total: (basesBA.fijoBase + basesBA.variableBase) * factorBA,
           continuidad: actualBA.escalon ? (basesBA.esContinuidad ? 'CONTINUA' : 'INICIAL') : 'N/A',
-          liquidado: false, cobrada: false,
+          liquidado: false, guardado: false, cobrada: false,
           detalle: decorarDetalleNegocios_(actualBA.detalleNegocios, datosBA.comisiones, inmueblesBA, asesoresBA),
           detalle_recalculado: false
         };
       });
 
+      // LIQUIDADO = el gerente liquidó el mes. Las filas que dejó un asesor al cobrar por su
+      // cuenta NO liquidan el mes: solo se cuentan aparte (cobradas).
       return jsonResponse({
         ok: true, mes: mesBA, 'año': anioBA,
-        liquidado: liqRowsBA.length > 0,
+        liquidado: liqRowsBA.some(function(b){ return !esCobroDirecto_(b); }),
+        cobradas: liqRowsBA.filter(function(b){ return !!b.cobrada_en; }).length,
         filas: filasBA,
         total_mes: filasBA.reduce(function(s, f){ return s + (Number(f.total) || 0); }, 0)
       });
@@ -4244,14 +4375,12 @@ function doPost(e) {
       var mesBon = parseInt(body.mes, 10);
       if (!idAsesorBon || !mesBon) { lock.releaseLock(); return jsonResponse({ ok:false, error:'Faltan parámetros (id_asesor, mes)' }); }
 
-      // Validación: el mes pasa a cobrable en su ÚLTIMO día (meses anteriores siempre cobrables)
+      // Validación: el mes pasa a cobrable en su ÚLTIMO día (meses anteriores siempre cobrables).
+      // El año viene del cliente; si no viene (página vieja en caché) es el año en curso.
+      // Antes se asumía siempre el año en curso: en enero no se podía cobrar diciembre.
       var hoyB = new Date();
-      var anoActualB = hoyB.getFullYear();
-      var mesActualB = hoyB.getMonth() + 1;
-      var ultimoDiaB = new Date(anoActualB, mesActualB, 0).getDate();
-      var esUltimoDiaB = hoyB.getDate() === ultimoDiaB;
-      var mesCerradoB = (mesBon < mesActualB) || (mesBon === mesActualB && esUltimoDiaB);
-      if (!mesCerradoB || mesBon > mesActualB) {
+      var anioBon = parseInt(body['año'] || body.anio, 10) || hoyB.getFullYear();
+      if (!periodoCobrable_(anioBon, mesBon, hoyB)) {
         lock.releaseLock();
         return jsonResponse({ ok:false, error:'Sólo puede cobrar la bonificación del mes a partir de su último día' });
       }
@@ -4271,9 +4400,9 @@ function doPost(e) {
         tipos_accion: leerHoja(HOJAS.tipos_accion),
         bonificaciones: leerHoja(HOJAS.bonificaciones)
       };
-      var actualB = calcularCategoriaMes(idAsesorBon, mesBon, anoActualB, datosBonC);
+      var actualB = calcularCategoriaMes(idAsesorBon, mesBon, anioBon, datosBonC);
       // Continuidad: misma categoría que el mes anterior → 5%; cambio o primer mes → 4%
-      var basesBon = basesBonificacion_(idAsesorBon, mesBon, anoActualB, datosBonC, actualB);
+      var basesBon = basesBonificacion_(idAsesorBon, mesBon, anioBon, datosBonC, actualB);
       var esContB = basesBon.esContinuidad;
       var pctVarB = basesBon.pctVariable, fijoBaseB = basesBon.fijoBase, varBaseB = basesBon.variableBase;
       var vincB = String(asesorBon.vinculacion || '').toLowerCase();
@@ -4281,27 +4410,40 @@ function doPost(e) {
       var fijoB = fijoBaseB * factorB;
       var variableB = varBaseB * factorB;
       var totalB = Math.round(fijoB + variableB);
-
-      if (totalB <= 0) {
-        lock.releaseLock();
-        return jsonResponse({ ok:false, error:'La bonificación de ' + mesBon + ' es $0. No hay nada que cobrar.' });
-      }
+      var catLabelB = actualB.categoria + (actualB.esMedio ? ' (1/2)' : '');
+      var comGenBonB = actualB.comisionGeneradaOficina;
+      var numAccBonB = actualB.numAcciones;
 
       // Validar que la bonificación no haya sido cobrada antes (anti doble cobro)
       asegurarColumnaCobradaEn();
-      var liqsExistentesB = leerHoja(HOJAS.bonificaciones_mes);
-      var liqExistenteB = liqsExistentesB.find(function(b){
+      var liqsExistentesB = leerHoja(HOJAS.bonificaciones_mes).filter(function(b){
         return b.id_asesor === idAsesorBon
-          && parseInt(b['año'], 10) === anoActualB
+          && parseInt(b['año'], 10) === anioBon
           && parseInt(b.mes, 10) === mesBon;
       });
-      if (liqExistenteB && liqExistenteB.cobrada_en) {
-        var fechaCob = liqExistenteB.cobrada_en;
+      var cobradaPrevB = liqsExistentesB.find(function(b){ return !!b.cobrada_en; });
+      if (cobradaPrevB) {
+        var fechaCob = cobradaPrevB.cobrada_en;
         var fechaStr = (fechaCob instanceof Date)
           ? fechaCob.toLocaleDateString('es-CO')
           : String(fechaCob);
         lock.releaseLock();
-        return jsonResponse({ ok:false, error:'Ya cobraste la bonificación de ' + mesBon + '/' + anoActualB + ' el ' + fechaStr });
+        return jsonResponse({ ok:false, error:'Ya cobraste la bonificación de ' + mesBon + '/' + anioBon + ' el ' + fechaStr });
+      }
+      // Si el gerente ya liquidó el mes, se cobra EXACTAMENTE lo liquidado (lo mismo que ve
+      // gerencia en "Bonificaciones por asesor"), no un recálculo con los datos de hoy.
+      var liqExistenteB = liqsExistentesB[0] || null;
+      if (liqExistenteB) {
+        var vLiqB = valoresDeFila_(liqExistenteB);
+        fijoB = vLiqB.fijo; variableB = vLiqB.variable; totalB = Math.round(vLiqB.total);
+        pctVarB = vLiqB.pctVariable; esContB = vLiqB.esContinuidad;
+        catLabelB = String(liqExistenteB.categoria || catLabelB);
+        comGenBonB = vLiqB.comisionGenerada; numAccBonB = vLiqB.numAcciones;
+      }
+
+      if (totalB <= 0) {
+        lock.releaseLock();
+        return jsonResponse({ ok:false, error:'La bonificación de ' + mesBon + '/' + anioBon + ' es $0. No hay nada que cobrar.' });
       }
 
       // Datos para el Excel
@@ -4319,7 +4461,7 @@ function doPost(e) {
       // Cierres de arriendo del mes (mismo criterio mes/año que calcularCategoriaMes)
       var cierresArrB = datosBonC.arriendos.filter(function(a){
         return parseInt(a.mes,10) === mesBon
-          && parseInt(a['año'],10) === anoActualB
+          && parseInt(a['año'],10) === anioBon
           && misNegIdsB.indexOf(a.id_arriendo) !== -1;
       });
       // Ventas: por CAJA — pagos que ingresaron en el mes liquidado (mismo criterio
@@ -4327,7 +4469,7 @@ function doPost(e) {
       var ingresadoMesPorVentaB = {};
       datosBonC.pagos.forEach(function(p){
         if (parseInt(p.mes_pago,10) !== mesBon) return;
-        if (parseInt(p['año_pago'] || p['ano_pago'],10) !== anoActualB) return;
+        if (parseInt(p['año_pago'] || p['ano_pago'],10) !== anioBon) return;
         if (!pagoYaIngresado_(p, hoyB)) return;
         ingresadoMesPorVentaB[p.id_venta] = (ingresadoMesPorVentaB[p.id_venta] || 0) + (numVal(p.valor_cobrado) || 0);
       });
@@ -4343,9 +4485,9 @@ function doPost(e) {
       // Fecha del documento: primero del mes SIGUIENTE al mes liquidado (no la fecha
       // de generación). Bonificación de julio → "1 de agosto"; diciembre cruza de año.
       var mesSigB = mesBon === 12 ? 1 : mesBon + 1;
-      var anioSigB = mesBon === 12 ? anoActualB + 1 : anoActualB;
+      var anioSigB = mesBon === 12 ? anioBon + 1 : anioBon;
       var fechaTextoB = '1 de ' + mesesEs[mesSigB] + ' de ' + anioSigB;
-      var conceptoB = 'Bonificación correspondiente al mes de ' + nombreMesB + ' de ' + anoActualB;
+      var conceptoB = 'Bonificación correspondiente al mes de ' + nombreMesB + ' de ' + anioBon;
       var reemplazosB = {
         'ciudad_emision':       CIUDAD_EMISION,
         'fecha_texto':          fechaTextoB,
@@ -4363,7 +4505,7 @@ function doPost(e) {
         'numero_cuenta':        asesorBon.numero_cuenta || ''
       };
       var templateFileB = DriveApp.getFileById(TEMPLATE_CUENTA_COBRO_ID);
-      var nombreCopiaB = 'Cuenta de cobro ' + (asesorBon.nombre||'') + ' - Bonificación ' + nombreMesB + ' ' + anoActualB;
+      var nombreCopiaB = 'Cuenta de cobro ' + (asesorBon.nombre||'') + ' - Bonificación ' + nombreMesB + ' ' + anioBon;
       var copiaB = templateFileB.makeCopy(nombreCopiaB);
       try {
       var docB = DocumentApp.openById(copiaB.getId());
@@ -4377,7 +4519,7 @@ function doPost(e) {
 
       // Insertar tabla con detalle de negocios + bonificación al final del documento
       docBodyB.appendParagraph('').setSpacingBefore(12);
-      var hd1 = docBodyB.appendParagraph('DETALLE DE NEGOCIOS — ' + nombreMesB.toUpperCase() + ' ' + anoActualB);
+      var hd1 = docBodyB.appendParagraph('DETALLE DE NEGOCIOS — ' + nombreMesB.toUpperCase() + ' ' + anioBon);
       hd1.setHeading(DocumentApp.ParagraphHeading.HEADING2);
       hd1.editAsText().setBold(true);
 
@@ -4438,9 +4580,9 @@ function doPost(e) {
 
       var rowsLiq = [
         ['Concepto','Valor'],
-        ['Comisión generada a la oficina (total)', fmtCop(actualB.comisionGeneradaOficina)],
-        ['Puntaje de acciones del mes', String(actualB.numAcciones)],
-        ['Categoría', actualB.categoria + (actualB.esMedio ? ' (1/2)' : '')],
+        ['Comisión generada a la oficina (total)', fmtCop(comGenBonB)],
+        ['Puntaje de acciones del mes', String(numAccBonB)],
+        ['Categoría', catLabelB],
         ['Vinculación', String(asesorBon.vinculacion || '')],
         ['% Variable aplicado', (pctVarB*100).toFixed(0) + '%'],
         ['Bonificación fija', fmtCop(fijoB)],
@@ -4456,11 +4598,11 @@ function doPost(e) {
       var pdfBlobB = copiaB.getAs('application/pdf').setName(nombreCopiaB + '.pdf');
 
       // Enviar correo (solo PDF)
-      var asuntoB = 'Cuenta de cobro - Bonificación ' + nombreMesB + ' ' + anoActualB + ' - ' + asesorBon.nombre;
+      var asuntoB = 'Cuenta de cobro - Bonificación ' + nombreMesB + ' ' + anioBon + ' - ' + asesorBon.nombre;
       var cuerpoB = 'Adjunto cuenta de cobro de bonificación generada automáticamente por el portal REDA3.\n\n' +
                     'Asesor: ' + asesorBon.nombre + '\n' +
-                    'Mes liquidado: ' + nombreMesB + ' ' + anoActualB + '\n' +
-                    'Categoría: ' + actualB.categoria + (actualB.esMedio ? ' (1/2)' : '') + '\n' +
+                    'Mes liquidado: ' + nombreMesB + ' ' + anioBon + '\n' +
+                    'Categoría: ' + catLabelB + '\n' +
                     'TOTAL: $' + Number(totalB).toLocaleString('es-CO') + '\n';
       var optsB = { attachments: [pdfBlobB] };
       var ccStrB = ccCobro_(asesorBon.email);
@@ -4482,9 +4624,9 @@ function doPost(e) {
         agregarFila(HOJAS.bonificaciones_mes, COLUMNAS.bonificaciones_mes, {
           id_bonmes: siguienteId(HOJAS.bonificaciones_mes, 'BNM'),
           id_asesor: idAsesorBon,
-          'año': anoActualB,
+          'año': anioBon,
           mes: mesBon,
-          fecha: new Date(anoActualB, mesBon - 1, 1),
+          fecha: new Date(anioBon, mesBon - 1, 1),
           categoria: actualB.categoria + (actualB.esMedio ? ' (1/2)' : ''),
           comision_generada: actualB.comisionGeneradaOficina,
           acciones_mes: actualB.numAcciones,
