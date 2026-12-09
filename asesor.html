@@ -767,6 +767,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
   <div class="fcard">
     <div class="fcard-hd"><h3>Gesti&oacute;n de negocios</h3><p>Vista general de todas las ventas de la empresa.</p></div>
     <div class="fcard-bd">
+      <div id="saludSistema" style="display:none"></div>
       <div id="gestionContent"><div class="neg-empty">Cargando...</div></div>
     </div>
   </div>
@@ -2717,13 +2718,23 @@ async function guardarInmueble() {
   }
 
   try {
-    const r = await apiPost({
+    const _payloadInm = {
       action: 'registrar_inmueble',
       datos: {
         codigo_plataforma: readInt('i_codigo') || '',
         nombre, ciudad, zona, tipo, residencial_comercial: rc
       }
-    });
+    };
+    let r = await apiPost(_payloadInm);
+    // El servidor avisa si ya hay un inmueble de nombre PARECIDO (no idéntico). Solo se
+    // crea si el usuario confirma que es otro distinto.
+    if (r && !r.ok && r.posible_duplicado) {
+      if (confirm((r.error || 'Ya existe un inmueble parecido.') +
+          '\n\n¿Seguro que es un inmueble DISTINTO y quieres crearlo de todas formas?')) {
+        _payloadInm.confirmar_duplicado = true;
+        r = await apiPost(_payloadInm);
+      } else { toast('No se creó el inmueble. Búscalo en la lista y úsalo.', 'er'); return; }
+    }
     if (r && r.ok) {
       inmuebles.unshift({ id_inmueble: r.id, nombre, ciudad, zona, tipo, residencial_comercial: rc, estado: 'Disponible' }); // unshift: el más reciente arriba en los desplegables
       ['ar_inmueble', 'v_inmueble'].forEach(id => { fillSelectInmuebles(id, '-- Escoja el inmueble --'); refreshSearchable(id); });
@@ -2939,11 +2950,21 @@ async function checkDupliVnt(){
   const compradoresSel = Array.from(document.querySelectorAll('#partesVntList_comprador .parte-cli'))
     .map(s => s.value).filter(Boolean);
   const csv = compradoresSel.join(',');
-  if(!inm||!mes){document.getElementById('dupliVnt').classList.remove('show');return}
+  const caja=document.getElementById('dupliVnt');
+  if(!inm||!mes){caja.classList.remove('show');return}
+  // Al editar, la propia venta no cuenta como duplicado.
+  const editando=(editandoNeg&&editandoNeg.tipo==='venta')?editandoNeg.id:'';
   try{
-    const r=await apiGet({action:'verificar_duplicado',tipo:'ventas',id_inmueble:inm,mes:mes,id_comprador:csv});
-    if(r&&r.duplicado)document.getElementById('dupliVnt').classList.add('show');
-    else document.getElementById('dupliVnt').classList.remove('show');
+    const r=await apiGet({action:'verificar_duplicado',tipo:'ventas',id_inmueble:inm,mes:mes,id_comprador:csv,excluir:editando});
+    if(r&&r.duplicado){
+      // El servidor explica por qué parece duplicado (mismo inmueble y mes, mismo comprador
+      // sobre el mismo inmueble, o comprador con cuotas pendientes en otra venta).
+      caja.textContent='';
+      const b=document.createElement('strong'); b.textContent='⚠ Posible duplicado: ';
+      caja.appendChild(b);
+      caja.appendChild(document.createTextNode(r.mensaje||'Ya existe una venta para este inmueble en este mes.'));
+      caja.classList.add('show');
+    } else caja.classList.remove('show');
   }catch(e){}
 }
 
@@ -3469,7 +3490,40 @@ async function cargarGestion(){
     if(!r||!r.ok){cont.innerHTML='<div class="neg-empty">'+(r?.error||'Error al cargar')+'</div>';return}
     gestionData=r;
     renderGestion();
+    cargarSaludSistema(); // sin await: el aviso llega despu\u00e9s y no frena la pantalla
   }catch(e){cont.innerHTML='<div class="neg-empty">Error de conexi\u00f3n</div>'}
+}
+
+// Aviso de salud del sistema (solo gestores): f\u00f3rmulas o filtros en las hojas, negocios a
+// medias, posibles duplicados... Se muestra arriba de Gesti\u00f3n solo si hay algo que revisar.
+async function cargarSaludSistema(){
+  const caja=document.getElementById('saludSistema');
+  if(!caja)return;
+  try{
+    const r=await apiGet({action:'salud_sistema',id_asesor:asesorActual.id_asesor});
+    if(!r||!r.ok||!(r.hallazgos||[]).length){caja.style.display='none';caja.textContent='';return}
+    const crit=r.criticos||0, av=r.avisos||0;
+    caja.textContent='';
+    caja.style.cssText='display:block;margin-bottom:14px;padding:12px 14px;border-radius:8px;font-size:13px;line-height:1.5;'+
+      (crit?'background:#FEF2F2;border:1px solid #FCA5A5;color:#7F1D1D;':'background:#FFFBEB;border:1px solid #FCD34D;color:#78350F;');
+    const det=document.createElement('details');
+    const sum=document.createElement('summary');
+    sum.style.cssText='cursor:pointer;font-weight:700';
+    sum.textContent='\u26a0 Revisi\u00f3n de los datos: '+(crit?crit+' problema(s) por resolver':'')+(crit&&av?' y ':'')+(av?av+' aviso(s)':'')+' \u2014 ver detalle';
+    det.appendChild(sum);
+    if(crit)det.open=true;
+    const ul=document.createElement('ul');
+    ul.style.cssText='margin:8px 0 0 18px;padding:0';
+    r.hallazgos.forEach(function(h){
+      const li=document.createElement('li');
+      li.style.marginBottom='4px';
+      if(h.nivel==='critico')li.style.fontWeight='600';
+      li.textContent=h.texto;
+      ul.appendChild(li);
+    });
+    det.appendChild(ul);
+    caja.appendChild(det);
+  }catch(e){ caja.style.display='none'; }
 }
 
 function renderGestion(){
@@ -4481,7 +4535,15 @@ async function eliminarNegocio(tipo,id,btn){
   if(c!=='ELIMINAR'){toast('Eliminación no confirmada','er');return;}
   btn.disabled=true; const orig=btn.textContent; btn.textContent='Eliminando...';
   try{
-    const r=await apiPost({action:'eliminar_negocio',id_negocio:id,tipo:tipo,id_asesor:asesorActual.id_asesor});
+    const cuerpo={action:'eliminar_negocio',id_negocio:id,tipo:tipo,id_asesor:asesorActual.id_asesor};
+    let r=await apiPost(cuerpo);
+    // Venta con cuotas ya pagadas a los asesores: el servidor pide una confirmación aparte.
+    if(r&&!r.ok&&r.requiere_confirmar_pagados){
+      const c2=prompt((r.error||'')+'\n\nSi es un negocio repetido, revisa primero cuál de los dos es el correcto.\n\nPara eliminarla de todas formas escriba BORRAR PAGADAS:');
+      if(c2!=='BORRAR PAGADAS'){toast('No se eliminó '+id,'er');btn.disabled=false;btn.textContent=orig;return;}
+      cuerpo.confirmar_pagados=true;
+      r=await apiPost(cuerpo);
+    }
     if(r&&r.ok){ toast(r.mensaje||'Negocio eliminado'); refrescarVistaNegocios(); return; }
     if(r&&r.requiere_cancelacion){
       if(confirm((r.error||'')+'\n\n¿Cancelar el negocio (soft) en su lugar? Quedará marcado como cancelado y sus comisiones anuladas.')){
@@ -5296,12 +5358,13 @@ function _dashRenderAsesores(data, año, mesesSel){
     const bonif = _dashBonifMesEnPeriodo(data.bonificaciones_mes, año, mesesSel, id);
     if(r.total.n === 0 && Math.abs(bonif) < 0.5) return;
     filas.push({id:id, nombre:nomIdx[id] || id, nArr:r.arr.n, nVta:r.vta.n,
+      pCap:r.puntas.cap, pCie:r.puntas.cie, pTot:r.puntas.cap + r.puntas.cie,
       ingreso:r.total.ingreso, comision:r.total.comision, utilidad:r.total.utilidad,
       bonif:bonif, resultado:r.total.utilidad - bonif, pendienteVta:r.pendienteVta});
   });
   filas.sort(function(a,b){ return b.resultado - a.resultado; });
 
-  const T = {nArr:0, nVta:0, ingreso:0, comision:0, utilidad:0, bonif:0, resultado:0, pendienteVta:0};
+  const T = {nArr:0, nVta:0, pCap:0, pCie:0, pTot:0, ingreso:0, comision:0, utilidad:0, bonif:0, resultado:0, pendienteVta:0};
   filas.forEach(function(f){ for(const k in T) T[k] += f[k]; });
 
   const fc = _dashFmtFC;
@@ -5313,6 +5376,8 @@ function _dashRenderAsesores(data, año, mesesSel){
   const td = function(html, alignRight, strong){ return '<td style="padding:10px 12px;font-size:12px;color:'+(strong?'#F8FAFC':'rgba(248,250,252,.82)')+';text-align:'+(alignRight?'right':'left')+';border-bottom:1px solid rgba(255,255,255,.04);font-variant-numeric:tabular-nums;white-space:nowrap;'+(strong?'font-weight:700;':'')+'">'+html+'</td>'; };
   const celdas = function(f){
     return td(_dashFmtFN(f.nArr), true) + td(_dashFmtFN(f.nVta), true) +
+      td(_dashFmtPuntas(f.pCap), true) + td(_dashFmtPuntas(f.pCie), true) +
+      td('<span style="color:#F59E0B;font-weight:700;">'+_dashFmtPuntas(f.pTot)+'</span>', true) +
       td(fc(f.ingreso), true) +
       td('<span style="color:#FBBF24;">'+fc(f.comision)+'</span>', true) +
       td(signo(f.utilidad, 'rgba(248,250,252,.82)'), true) +
@@ -5330,7 +5395,7 @@ function _dashRenderAsesores(data, año, mesesSel){
   }).join('');
   const totales = '<tr style="background:rgba(74,144,226,.08);">' +
     td('', false) + td('TOTAL', false, true) + celdas(T).replace(/font-size:12px;/g, 'font-size:12px;font-weight:700;') + '</tr>';
-  const vacio = '<tr><td colspan="10" style="padding:28px;text-align:center;color:rgba(248,250,252,.45);font-size:13px;">Sin negocios para el período y filtros seleccionados.</td></tr>';
+  const vacio = '<tr><td colspan="13" style="padding:28px;text-align:center;color:rgba(248,250,252,.45);font-size:13px;">Sin negocios para el período y filtros seleccionados.</td></tr>';
 
   const header = '<div class="cmd-hdr"><div>' +
     '<div class="cmd-eyebrow"><span class="cmd-dot"></span>P&amp;G POR ASESOR · '+año+'</div>' +
@@ -5350,8 +5415,9 @@ function _dashRenderAsesores(data, año, mesesSel){
     '</div>';
 
   const tabla = '<div style="overflow-x:auto;border:1px solid rgba(255,255,255,.06);border-radius:14px;background:rgba(255,255,255,.02);">' +
-    '<table style="width:100%;border-collapse:collapse;min-width:900px;">' +
+    '<table style="width:100%;border-collapse:collapse;min-width:1120px;">' +
     '<thead><tr>' + th('#') + th('Asesor') + th('# Arr.', true) + th('# Vtas.', true) +
+      th('Puntas capt.', true) + th('Puntas cierre', true) + th('Total puntas', true) +
       th('Ingreso empresa', true) + th('(−) Comisión asesor', true) + th('Utilidad bruta', true) +
       th('(−) Bonificaciones', true) + th('Resultado empresa', true) + th('Margen', true) +
     '</tr></thead><tbody>' + (filas.length ? cuerpo + totales : vacio) + '</tbody></table></div>';
@@ -5360,6 +5426,8 @@ function _dashRenderAsesores(data, año, mesesSel){
     'Ingreso empresa = 50% × participación del asesor sobre la comisión de oficina (arriendo: todo el contrato; venta: solo lo ya cobrado). ' +
     'Comisión asesor causada: arriendo completa (tope de 12 meses); venta proporcional a lo cobrado. ' +
     'Bonificaciones = meses ya liquidados del período (no dependen de mercado ni de línea). Clic en un asesor para ver sus negocios.' +
+    '<br>Puntas = captaciones y cierres del asesor en el período, contados por su participación (una punta compartida 50/50 suma 0,5 a cada uno). ' +
+    'Un negocio propio completo son 2 puntas; un colegaje, 1. El TOTAL de puntas es el de la empresa; el de "# Arr." y "# Vtas." repite el negocio por cada asesor que participó.' +
     (T.pendienteVta > 0.5 ? '<br><strong style="color:#FBBF24;">Comisión de ventas pendiente por cobrar: '+fc(T.pendienteVta)+'</strong>' : '') +
     '</div>';
 
@@ -5425,6 +5493,17 @@ async function cargarDashboard(force){
 //   arriendo: comision_oficina × meses_contrato · venta: comisión de oficina ya cobrada.
 // Comisión asesor = causada: arriendo completa; venta proporcional a lo cobrado.
 // =====================================================================
+// Participación de una fila de Comisiones en su punta (fracción 0-1). Vacía = 1 (punta
+// completa), igual que en bonificaciones y cuenta de cobro. La usan TODAS las vistas que
+// cuentan puntas, para que Resultado por Asesor, Top Asesores y Ofi & Ori den lo mismo.
+function _dashPartPunta(c){
+  return (c.participacion === '' || c.participacion == null) ? 1 : (Number(c.participacion)||0);
+}
+// Número de puntas: entero si es exacto, si no con hasta 2 decimales (coma decimal).
+function _dashFmtPuntas(v){
+  const r = Math.round((Number(v)||0) * 100) / 100;
+  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0$/, '').replace('.', ',');
+}
 function _dashCalcPyGAsesor(data, idAsesor, año, mesesSel){
   const ids = _dashIdsSeparados(data, año, mesesSel);   // respeta año, meses, mercado y línea
   const recVta = _dashRecibidoPorVenta(data);
@@ -5436,12 +5515,16 @@ function _dashCalcPyGAsesor(data, idAsesor, año, mesesSel){
   const nomInm = function(id){ const i = inmIdx[id]; return i ? (i.nombre || id) : (id || '—'); };
 
   // Agrupar las puntas del asesor por negocio (puede tener captación y cierre en el mismo).
+  // Puntas del asesor en el período, por participación: una captación compartida 50/50
+  // suma 0,5 a cada uno (y 1 a la empresa). Negocio propio completo = 2 puntas; colegaje = 1.
+  const puntas = {cap:0, cie:0};
   const porNeg = {};
   for(const c of (data.comisiones||[])){
     if(c.id_asesor !== idAsesor) continue;
     const esArr = ids.arr.has(c.id_negocio), esVta = !esArr && ids.vta.has(c.id_negocio);
     if(!esArr && !esVta) continue;
-    const part = (c.participacion === '' || c.participacion == null) ? 1 : (Number(c.participacion)||0);
+    const part = _dashPartPunta(c);
+    if(c.punta === 'Captador') puntas.cap += part; else if(c.punta === 'Cerrador') puntas.cie += part;
     const g = porNeg[c.id_negocio] || {tipo: esArr ? 'arr' : 'vta', part:0, com:0, puntas:[]};
     g.part += part;
     g.com  += Number(c.valor_comision)||0;
@@ -5450,7 +5533,7 @@ function _dashCalcPyGAsesor(data, idAsesor, año, mesesSel){
   }
 
   const tot = function(){ return {n:0, ingreso:0, comision:0, utilidad:0}; };
-  const res = {arr:tot(), vta:tot(), total:tot(), pendienteVta:0, negocios:[]};
+  const res = {arr:tot(), vta:tot(), total:tot(), pendienteVta:0, negocios:[], puntas:puntas};
   for(const id in porNeg){
     const g = porNeg[id];
     let ingreso, comision, neg;
@@ -5790,7 +5873,7 @@ function _dashTopAsesor(data, año, mesesSel){
   }
   const aporte = {};
   for(const c of (data.comisiones||[])){
-    const part = Number(c.participacion)||0;
+    const part = _dashPartPunta(c);   // vacía = 1 (misma regla en todo el dashboard)
     if(c.id_negocio in arrIdx){
       const v = arrIdx[c.id_negocio] * part;
       aporte[c.id_asesor] = (aporte[c.id_asesor]||0) + v;
@@ -6286,7 +6369,7 @@ function _dashCalcRanking(data, año, mesesSel, tipo, modo){
   const acum = {};
   for(const c of (data.comisiones||[])){
     if(!(c.id_negocio in idx)) continue;
-    const part = Number(c.participacion) || 0;
+    const part = _dashPartPunta(c);   // vacía = 1 (misma regla en todo el dashboard)
     const aporte = (modo === 'empresa') ? (idx[c.id_negocio] * 0.5 * part) : (Number(c.valor_comision) || 0);
     const a = acum[c.id_asesor] || {cap:0, cer:0, pts:0};
     if(c.punta === 'Captador') a.cap += aporte;
@@ -6324,7 +6407,7 @@ function _dashCalcPodio(data, año, mesesSel){
   }
   const acum = {};
   for(const c of (data.comisiones||[])){
-    const part = Number(c.participacion)||0;
+    const part = _dashPartPunta(c);   // vacía = 1 (misma regla en todo el dashboard)
     let inArr = c.id_negocio in arrIdx;
     let inVta = !inArr && (c.id_negocio in vtaIdx);
     if(!inArr && !inVta) continue;
@@ -6607,7 +6690,7 @@ function _dashCalcAsesoresScatter(data, año, mesesSel){
   const acum = {};
   for(const c of (data.comisiones||[])){
     if(!idsPer.has(c.id_negocio)) continue;
-    const part = Number(c.participacion)||0;
+    const part = _dashPartPunta(c);   // vacía = 1 (misma regla en todo el dashboard)
     const com  = Number(c.valor_comision)||0;
     const a = acum[c.id_asesor] || {cap:0, cie:0, com:0};
     if(c.punta === 'Captador') a.cap += part;

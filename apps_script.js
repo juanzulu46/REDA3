@@ -168,6 +168,113 @@ function normalizarNombre_(s) {
     .trim();
 }
 
+// ===== INMUEBLES Y VENTAS PARECIDOS (control de duplicados, 8-dic-2026) =====
+// VNT-095 duplicó la cuota 3 de VNT-085 porque el apartamento se creó otra vez con otro
+// nombre ("Cormoran 606 T1" vs "Cormorán apto 606 T1 - etapa 1") y el control solo comparaba
+// id_inmueble + mes. Estas funciones comparan por las "palabras clave" del nombre.
+var PALABRAS_VACIAS_INMUEBLE_ = { apto:1, apt:1, ap:1, apartamento:1, aparta:1, de:1, del:1, la:1, el:1, los:1, las:1,
+  en:1, y:1, no:1, numero:1, num:1, conjunto:1, residencial:1, edificio:1, ed:1, proyecto:1, unidad:1, cerrada:1 };
+
+// Palabras clave del nombre de un inmueble: sin tildes ni signos, "torre 1" → "t1",
+// sin "etapa N" y sin palabras de relleno. "Cormorán apto 606 T1 - etapa 1" → [cormoran,606,t1].
+function clavesInmueble_(nombre) {
+  var s = normalizarNombre_(nombre)
+    .replace(/\betapa\s*\d+\b/g, ' ')
+    .replace(/\btorre\s*(\d+)\b/g, 't$1')
+    .replace(/\bt\s+(\d+)\b/g, 't$1');
+  var vistos = {}, out = [];
+  s.split(' ').forEach(function(t){
+    if (!t || PALABRAS_VACIAS_INMUEBLE_[t] || vistos[t]) return;
+    vistos[t] = true; out.push(t);
+  });
+  return out;
+}
+
+// True si dos nombres parecen el MISMO inmueble: las claves del más corto están todas en
+// el otro, hay al menos 2 y comparten alguna con número (torre, apto, casa…). Sin número
+// en común solo cuentan como iguales si las claves son exactamente las mismas.
+function inmueblesParecidos_(nombreA, nombreB) {
+  return clavesParecidas_(clavesInmueble_(nombreA), clavesInmueble_(nombreB));
+}
+function clavesParecidas_(a, b) {
+  if (!a || !b || !a.length || !b.length) return false;
+  var corto = a.length <= b.length ? a : b, largo = corto === a ? b : a;
+  var enLargo = {}; largo.forEach(function(t){ enLargo[t] = true; });
+  if (!corto.every(function(t){ return enLargo[t]; })) return false;
+  if (corto.length === largo.length) return true;
+  return corto.length >= 2 && corto.some(function(t){ return /\d/.test(t); });
+}
+
+// Busca una venta ACTIVA que parezca la misma que se va a registrar. Devuelve
+// { venta, motivo, mensaje } o null. Motivos, del más fuerte al más débil:
+//   'inmueble_mes'        mismo inmueble, mes y año
+//   'comprador_inmueble'  mismo comprador y mismo inmueble (o uno de nombre parecido)
+//   'comprador_cuotas'    mismo comprador con cuotas aún sin pagar en otra venta
+// compradores: lista de id_cliente. excluirId: venta que se está editando (no cuenta).
+function ventaParecida_(idInmueble, mes, anio, compradores, excluirId) {
+  var ventas = leerHoja(HOJAS.ventas).filter(function(v){
+    return String(v.id_venta || '').trim() !== '' && String(v.id_venta) !== String(excluirId || '') &&
+      String(v.estado_venta || '').toUpperCase() !== 'CANCELADA';
+  });
+  var inmuebles = leerHoja(HOJAS.inmuebles);
+  var nomInm = {};
+  inmuebles.forEach(function(i){ nomInm[String(i.id_inmueble)] = i.nombre || ''; });
+  var etiqueta = function(v){
+    return v.id_venta + ' (' + (nomInm[String(v.id_inmueble)] || v.id_inmueble) + ', ' + v.mes + '/' + v['año'] + ')';
+  };
+
+  var d1 = ventas.find(function(v){
+    return String(v.id_inmueble) === String(idInmueble) && String(v.mes) === String(mes) &&
+      (anio === undefined || anio === null || anio === '' || String(v['año']) === String(anio));
+  });
+  if (d1) {
+    return { venta: d1, motivo: 'inmueble_mes',
+      mensaje: 'Ya existe la venta ' + d1.id_venta + ' de este inmueble en ' + d1.mes + '/' + d1['año'] +
+        ' por $' + numVal(d1.valor_base_comision).toLocaleString() + '. Si querías EDITARLA, usa el botón Editar de esa venta.' };
+  }
+
+  var comps = (compradores || []).map(function(c){ return String(c).trim(); }).filter(Boolean);
+  if (!comps.length) return null;
+  var partes = leerHoja(HOJAS.partes);
+  var ventasDelComprador = ventas.filter(function(v){
+    return partes.some(function(p){
+      return String(p.id_negocio) === String(v.id_venta) && String(p.rol) === 'comprador' &&
+        comps.indexOf(String(p.id_cliente).trim()) !== -1;
+    });
+  });
+  if (!ventasDelComprador.length) return null;
+
+  var nombreNuevo = nomInm[String(idInmueble)] || '';
+  var d2 = ventasDelComprador.find(function(v){
+    return String(v.id_inmueble) === String(idInmueble) ||
+      (nombreNuevo && inmueblesParecidos_(nombreNuevo, nomInm[String(v.id_inmueble)] || ''));
+  });
+  var pagos = leerHoja(HOJAS.pagos);
+  var pendientesDe = function(v){
+    return pagos.filter(function(p){
+      return String(p.id_venta || '').trim() === String(v.id_venta).trim() &&
+        String(p.estado || '').toUpperCase() !== 'ANULADO' && !comisionPagada_(p);
+    });
+  };
+  if (d2) {
+    var pend2 = pendientesDe(d2);
+    return { venta: d2, motivo: 'comprador_inmueble',
+      mensaje: 'Este comprador YA tiene la venta ' + etiqueta(d2) + ' sobre este mismo inmueble' +
+        (pend2.length ? ', con ' + pend2.length + ' cuota(s) pendiente(s)' : '') +
+        '. Si lo que vas a registrar es el PAGO DE UNA CUOTA de esa venta, NO la registres de nuevo: ' +
+        'entra a ' + d2.id_venta + ' y usa Editar.' };
+  }
+  // Al EDITAR una venta (excluirId) este aviso sobra: el usuario ya está dentro de un negocio.
+  var d3 = excluirId ? null : ventasDelComprador.find(function(v){ return pendientesDe(v).length > 0; });
+  if (d3) {
+    return { venta: d3, motivo: 'comprador_cuotas',
+      mensaje: 'Este comprador tiene cuotas pendientes en la venta ' + etiqueta(d3) +
+        '. Si lo que vas a registrar es el pago de una de esas cuotas, NO la registres de nuevo: ' +
+        'entra a ' + d3.id_venta + ' y usa Editar.' };
+  }
+  return null;
+}
+
 // Lee todos los datos de una hoja y devuelve array de objetos
 function leerHoja(nombreHoja) {
   const sheet = getSheet(nombreHoja);
@@ -880,6 +987,43 @@ function normCelda_(v) {
   return 'S:' + s;
 }
 
+// Letra(s) de una columna (1 → A, 27 → AA) para nombrar celdas en los mensajes.
+function letraColumna_(n) {
+  var s = '';
+  while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
+// Celdas con fórmula de una hoja desde la fila `filaDesde` (1-based) hasta el final:
+// [{ celda:'I84', fila:84, col:9, formula:'=I49/2' }]. Las hojas de datos las escribe solo
+// la app y NO deben tener fórmulas: una sola (8-dic-2026, Ventas!I84 "=I49/2", escrita a
+// mano en una fila en blanco) bloqueó el borrado de todas las ventas que estaban más arriba.
+function celdasConFormula_(sheet, filaDesde) {
+  var desde = Math.max(1, filaDesde || 1);
+  var ultFila = sheet.getLastRow(), ultCol = sheet.getLastColumn();
+  if (ultFila < desde || ultCol < 1) return [];
+  var f = sheet.getRange(desde, 1, ultFila - desde + 1, ultCol).getFormulas();
+  var out = [];
+  for (var r = 0; r < f.length; r++) {
+    for (var c = 0; c < f[r].length; c++) {
+      if (f[r][c] !== '' && f[r][c] != null) {
+        out.push({ celda: letraColumna_(c + 1) + (desde + r), fila: desde + r, col: c + 1, formula: String(f[r][c]) });
+      }
+    }
+  }
+  return out;
+}
+
+// Mensaje para el usuario cuando una fórmula impide borrar: dice la celda exacta y qué hacer.
+function mensajeFormulas_(nombreHoja, celdas) {
+  var lista = celdas.slice(0, 5).map(function(x){ return x.celda + ' (' + x.formula + ')'; }).join(', ');
+  var mas = celdas.length > 5 ? ' y ' + (celdas.length - 5) + ' más' : '';
+  return 'La hoja "' + nombreHoja + '" tiene ' + (celdas.length === 1 ? 'una fórmula escrita' : 'fórmulas escritas') +
+    ' a mano en ' + lista + mas + ', en las filas de este negocio o debajo. No se borró nada para no dañarla' +
+    (celdas.length === 1 ? '' : 's') + '. Para poder eliminar: borra esa' + (celdas.length === 1 ? ' celda' : 's celdas') +
+    ' en la hoja (o pídele a gerencia ejecutar aplicarLimpiezaHojas) y vuelve a intentar.';
+}
+
 function borrarPorReescritura_(sheet, colNombre, objetivo) {
   // 14-oct-2026: la primera reescritura de Pagos corrió con un filtro básico activo (solo
   // mostraba VNT-051) y las filas OCULTAS quedaron con la columna fecha_pago sin actualizar
@@ -903,12 +1047,8 @@ function borrarPorReescritura_(sheet, colNombre, objetivo) {
   if (r0 === -1) return 0;
   var ncol = data[0].length;
   var tramo = data.slice(r0);
-  var formulas = sheet.getRange(r0 + 1, 1, tramo.length, ncol).getFormulas();
-  var conFormula = formulas.some(function(f){ return f.some(function(x){ return x !== ''; }); });
-  if (conFormula) {
-    throw new Error('La hoja "' + sheet.getName() + '" tiene fórmulas en las filas del negocio o debajo; ' +
-      'no se borró nada para no dañarlas.');
-  }
+  var conFormula = celdasConFormula_(sheet, r0 + 1);
+  if (conFormula.length) throw new Error(mensajeFormulas_(sheet.getName(), conFormula));
   var quedan = tramo.filter(function(f){ return !casa(f); });
   var n = tramo.length - quedan.length;
   // Una sola escritura del tramo completo: las filas que quedan y, debajo, n filas en blanco.
@@ -937,6 +1077,22 @@ function borrarPorReescritura_(sheet, colNombre, objetivo) {
       difs.join('; ') + '). La hoja NO quedó como se esperaba; revisa el historial de versiones.');
   }
   return n;
+}
+
+// Revisión PREVIA a un borrado en varias hojas: si en alguna hay fórmulas desde la primera
+// fila del negocio hacia abajo, devuelve el mensaje (y no se debe borrar nada en ninguna).
+// Devuelve '' si se puede borrar. specs: [{hoja, col, valor}].
+function formulasQueBloquean_(specs) {
+  var msgs = [];
+  specs.forEach(function(s){
+    var sheet = getSheet(s.hoja);
+    if (!sheet) return;
+    var filas = filasConValor_(sheet, s.col, s.valor);
+    if (!filas.length) return;
+    var celdas = celdasConFormula_(sheet, filas[0]);
+    if (celdas.length) msgs.push(mensajeFormulas_(s.hoja, celdas));
+  });
+  return msgs.join(' ');
 }
 
 function borrarFilasPorColumna_(nombreHoja, colNombre, valor) {
@@ -1666,6 +1822,460 @@ function informeFiltros_(quitar) {
 }
 function verFiltrosActivos() { return informeFiltros_(false); }
 function quitarFiltrosHojas() { return informeFiltros_(true); }
+
+// ===== SALUD DEL SISTEMA (8-dic-2026) =====
+// Revisión de SOLO LECTURA de todo lo que ha roto la app alguna vez: fórmulas o filtros en
+// las hojas que escribe la app, filas en blanco en medio de los datos, filas huérfanas,
+// negocios a medias, cuotas que no suman, participaciones que no dan 100% y posibles
+// duplicados. La idea es encontrar el problema ANTES de que un usuario tropiece con él.
+//   verSaludSistema()      → informe en el registro (editor de GAS). No toca nada.
+//   acción 'salud_sistema' → lo mismo para el aviso de la pantalla Gestión.
+// Hojas que escribe la app (ninguna debe tener fórmulas ni filtros).
+var HOJAS_TRANSACCIONALES_ = ['arriendos', 'ventas', 'pagos', 'cobros_arriendo', 'comisiones', 'partes'];
+var HOJAS_SIN_FORMULAS_ = HOJAS_TRANSACCIONALES_.concat(['inmuebles', 'clientes', 'acciones', 'bonificaciones_mes']);
+
+function saludSistema_() {
+  var H = []; // { nivel:'critico'|'aviso', tipo, texto }
+  var add = function(nivel, tipo, texto){ H.push({ nivel: nivel, tipo: tipo, texto: texto }); };
+  var resumir = function(lista, max){
+    return lista.slice(0, max).join(', ') + (lista.length > max ? ' y ' + (lista.length - max) + ' más' : '');
+  };
+
+  // 1) Fórmulas, 2) filtros y 3) filas en blanco intermedias
+  HOJAS_SIN_FORMULAS_.forEach(function(k){
+    var nombre = HOJAS[k], sheet = getSheet(nombre);
+    if (!sheet) return;
+    var conF = celdasConFormula_(sheet, 2);
+    if (conF.length) {
+      add('critico', 'formulas', 'Hoja ' + nombre + ': ' + conF.length + ' fórmula(s) escrita(s) a mano en ' +
+        resumir(conF.map(function(x){ return x.celda + ' (' + x.formula + ')'; }), 5) +
+        '. Impiden eliminar o editar los negocios que estén más arriba.');
+    }
+    var filtro = null;
+    try { filtro = sheet.getFilter(); } catch (eF) { filtro = null; }
+    if (filtro) add('critico', 'filtro', 'Hoja ' + nombre + ': tiene un filtro activo (esconde filas a quien la revisa).');
+    if (HOJAS_TRANSACCIONALES_.indexOf(k) !== -1) {
+      var vacias = filasVaciasIntermedias_(sheet);
+      if (vacias.length) add('aviso', 'filas_vacias', 'Hoja ' + nombre + ': ' + vacias.length + ' fila(s) en blanco en medio de los datos (' + resumir(vacias, 8) + ').');
+    }
+  });
+
+  var ventas = leerHoja(HOJAS.ventas), arriendos = leerHoja(HOJAS.arriendos), pagos = leerHoja(HOJAS.pagos);
+  var comisiones = leerHoja(HOJAS.comisiones), partes = leerHoja(HOJAS.partes), cobros = leerHoja(HOJAS.cobros_arriendo);
+  var inmuebles = leerHoja(HOJAS.inmuebles);
+  var id = function(x){ return String(x == null ? '' : x).trim(); };
+  var idsV = {}, idsA = {};
+  ventas.forEach(function(v){ if (id(v.id_venta)) idsV[id(v.id_venta)] = v; });
+  arriendos.forEach(function(a){ if (id(a.id_arriendo)) idsA[id(a.id_arriendo)] = a; });
+  var ventaActiva = function(v){ return String(v.estado_venta || '').toUpperCase() !== 'CANCELADA'; };
+  var arriendoActivo = function(a){ return String(a.estado_arriendo || '').toUpperCase() !== 'CANCELADO'; };
+
+  // 4) Huérfanos: filas de un negocio que ya no existe
+  var huerfanos = function(lista, col, existe, etiqueta){
+    var m = {};
+    lista.forEach(function(r){ var k = id(r[col]); if (k && !existe(k)) m[k] = (m[k] || 0) + 1; });
+    var ks = Object.keys(m);
+    if (ks.length) add('critico', 'huerfanos', etiqueta + ' de negocios que no existen: ' + resumir(ks.map(function(k){ return k + ' (' + m[k] + ')'; }), 8) + '.');
+  };
+  huerfanos(pagos, 'id_venta', function(k){ return !!idsV[k]; }, 'Pagos');
+  huerfanos(cobros, 'id_arriendo', function(k){ return !!idsA[k]; }, 'Cobros de arriendo');
+  huerfanos(comisiones, 'id_negocio', function(k){ return !!idsV[k] || !!idsA[k]; }, 'Comisiones');
+  huerfanos(partes, 'id_negocio', function(k){ return !!idsV[k] || !!idsA[k]; }, 'Partes');
+
+  // 5) Negocios vigentes a medias (sin comisiones, partes o cuotas)
+  var cuenta = function(lista, col){ var m = {}; lista.forEach(function(r){ var k = id(r[col]); if (k) m[k] = (m[k] || 0) + 1; }); return m; };
+  var nCom = cuenta(comisiones, 'id_negocio'), nPar = cuenta(partes, 'id_negocio'), nPag = cuenta(pagos, 'id_venta');
+  var incompletos = [];
+  ventas.filter(ventaActiva).forEach(function(v){
+    var k = id(v.id_venta); if (!k) return;
+    var f = [];
+    if (!nCom[k]) f.push('sin asesores'); if (!nPar[k]) f.push('sin partes'); if (!nPag[k]) f.push('sin cuotas');
+    if (f.length) incompletos.push(k + ' (' + f.join(', ') + ')');
+  });
+  arriendos.filter(arriendoActivo).forEach(function(a){
+    var k = id(a.id_arriendo); if (!k) return;
+    var f = [];
+    if (!nCom[k]) f.push('sin asesores'); if (!nPar[k]) f.push('sin partes');
+    if (f.length) incompletos.push(k + ' (' + f.join(', ') + ')');
+  });
+  if (incompletos.length) add('critico', 'incompletos', 'Negocios vigentes a medias: ' + resumir(incompletos, 10) + '.');
+
+  // 6) Ids de negocio repetidos en la cabecera
+  var repetidos = function(lista, col, etiqueta){
+    var m = cuenta(lista, col), rep = Object.keys(m).filter(function(k){ return m[k] > 1; });
+    if (rep.length) add('critico', 'id_repetido', etiqueta + ' con el id repetido: ' + resumir(rep, 10) + '.');
+  };
+  repetidos(ventas, 'id_venta', 'Ventas'); repetidos(arriendos, 'id_arriendo', 'Arriendos'); repetidos(pagos, 'id_pago', 'Cuotas');
+
+  // 7) Cuotas de una venta que no suman la comisión de oficina
+  var sumaPag = {};
+  pagos.forEach(function(p){
+    if (String(p.estado || '').toUpperCase() === 'ANULADO') return;
+    var k = id(p.id_venta); if (k) sumaPag[k] = (sumaPag[k] || 0) + numVal(p.valor_cobrado);
+  });
+  var descuadre = [];
+  ventas.filter(ventaActiva).forEach(function(v){
+    var k = id(v.id_venta); if (!k || !nPag[k]) return;
+    var dif = (sumaPag[k] || 0) - numVal(v.comision_oficina);
+    if (Math.abs(dif) > 5) descuadre.push(k + ' (cuotas ' + Math.round(sumaPag[k] || 0) + ' vs comisión ' + Math.round(numVal(v.comision_oficina)) + ')');
+  });
+  if (descuadre.length) add('aviso', 'cuotas', 'Ventas cuyas cuotas no suman la comisión de oficina: ' + resumir(descuadre, 8) + '.');
+
+  // 8) Participaciones por punta que no dan 100%, y asesor repetido en la misma punta
+  var porPunta = {}, repPunta = {};
+  comisiones.forEach(function(c){
+    if (String(c.estado || '').toUpperCase() === 'ANULADA') return;
+    var neg = id(c.id_negocio); if (!neg) return;
+    var act = idsV[neg] ? ventaActiva(idsV[neg]) : (idsA[neg] ? arriendoActivo(idsA[neg]) : false);
+    if (!act) return;
+    var kp = neg + ' ' + (c.punta || 'sin punta');
+    var part = (c.participacion === '' || c.participacion == null) ? 1 : numVal(c.participacion);
+    porPunta[kp] = (porPunta[kp] || 0) + part;
+    var ka = kp + ' ' + id(c.id_asesor);
+    repPunta[ka] = (repPunta[ka] || 0) + 1;
+  });
+  var malPart = Object.keys(porPunta).filter(function(k){ return Math.abs(porPunta[k] - 1) > 0.006; })
+    .map(function(k){ return k + ' = ' + Math.round(porPunta[k] * 1000) / 10 + '%'; });
+  if (malPart.length) add('aviso', 'participacion', 'Puntas cuya participación no suma 100%: ' + resumir(malPart, 8) + '.');
+  var asesorRep = Object.keys(repPunta).filter(function(k){ return repPunta[k] > 1; });
+  if (asesorRep.length) add('critico', 'asesor_repetido', 'Asesor repetido en la misma punta: ' + resumir(asesorRep, 8) + '.');
+
+  // 9) Ventas que parecen la misma (mismo comprador y mismo inmueble o uno parecido)
+  var nomInm = {}, clavesInm = {};
+  inmuebles.forEach(function(i){ var k = id(i.id_inmueble); nomInm[k] = i.nombre || ''; clavesInm[k] = clavesInmueble_(i.nombre); });
+  var compradoresDe = {};
+  partes.forEach(function(p){
+    if (String(p.rol) !== 'comprador') return;
+    var k = id(p.id_negocio); (compradoresDe[k] = compradoresDe[k] || {})[id(p.id_cliente)] = true;
+  });
+  var vAct = ventas.filter(function(v){ return id(v.id_venta) && ventaActiva(v); });
+  var paresV = [];
+  for (var i1 = 0; i1 < vAct.length; i1++) {
+    for (var i2 = i1 + 1; i2 < vAct.length; i2++) {
+      var a = vAct[i1], b = vAct[i2];
+      var ca = compradoresDe[id(a.id_venta)] || {}, cb = compradoresDe[id(b.id_venta)] || {};
+      if (!Object.keys(ca).some(function(c){ return cb[c]; })) continue;
+      var mismo = id(a.id_inmueble) === id(b.id_inmueble) ||
+        clavesParecidas_(clavesInm[id(a.id_inmueble)] || [], clavesInm[id(b.id_inmueble)] || []);
+      if (mismo) paresV.push(id(a.id_venta) + ' y ' + id(b.id_venta) + ' (' + (nomInm[id(a.id_inmueble)] || a.id_inmueble) + ')');
+    }
+  }
+  if (paresV.length) add('aviso', 'venta_duplicada', 'Ventas que parecen la misma (mismo comprador e inmueble): ' + resumir(paresV, 8) + '.');
+
+  // 10) Inmuebles que parecen el mismo (misma ciudad, nombre parecido)
+  var inmAct = inmuebles.filter(function(i){ return id(i.id_inmueble) && String(i.estado || '').toLowerCase() !== 'inactivo'; });
+  var paresI = [];
+  for (var j1 = 0; j1 < inmAct.length; j1++) {
+    for (var j2 = j1 + 1; j2 < inmAct.length; j2++) {
+      var x = inmAct[j1], y = inmAct[j2];
+      if (id(x.ciudad) !== id(y.ciudad)) continue;
+      if (clavesParecidas_(clavesInm[id(x.id_inmueble)], clavesInm[id(y.id_inmueble)])) {
+        paresI.push(id(x.id_inmueble) + ' "' + x.nombre + '" y ' + id(y.id_inmueble) + ' "' + y.nombre + '"');
+      }
+    }
+  }
+  if (paresI.length) add('aviso', 'inmueble_duplicado', 'Inmuebles que parecen el mismo: ' + resumir(paresI, 8) + '.');
+
+  return H;
+}
+
+// Números de fila (1-based) totalmente en blanco que quedan ANTES de la última fila con datos.
+function filasVaciasIntermedias_(sheet) {
+  var data = sheet.getDataRange().getValues();
+  var ultima = 0;
+  var vacia = function(f){ return f.every(function(v){ return v === '' || v === null || v === undefined; }); };
+  for (var r = data.length - 1; r >= 1; r--) { if (!vacia(data[r])) { ultima = r; break; } }
+  var out = [];
+  for (var r2 = 1; r2 < ultima; r2++) if (vacia(data[r2])) out.push(r2 + 1);
+  return out;
+}
+
+function textoSalud_(H) {
+  var L = ['=== SALUD DEL SISTEMA (solo lectura) ==='];
+  var crit = H.filter(function(h){ return h.nivel === 'critico'; }), av = H.filter(function(h){ return h.nivel !== 'critico'; });
+  if (!H.length) L.push('Todo en orden: sin hallazgos.');
+  if (crit.length) { L.push('CRÍTICOS (' + crit.length + '): hay que resolverlos'); crit.forEach(function(h){ L.push('  !! ' + h.texto); }); }
+  if (av.length) { L.push('AVISOS (' + av.length + '): revisar'); av.forEach(function(h){ L.push('  · ' + h.texto); }); }
+  if (H.some(function(h){ return h.tipo === 'formulas' || h.tipo === 'filas_vacias'; })) {
+    L.push('→ Fórmulas sueltas y filas en blanco: verLimpiezaHojas() muestra qué haría y aplicarLimpiezaHojas() lo limpia.');
+  }
+  if (H.some(function(h){ return h.tipo === 'filtro'; })) L.push('→ Filtros: quitarFiltrosHojas().');
+  return L.join('\n');
+}
+function verSaludSistema() {
+  var msg = textoSalud_(saludSistema_());
+  Logger.log(msg);
+  return msg;
+}
+
+// ===== LIMPIEZA DE HOJAS (fórmulas sueltas y filas en blanco) =====
+// En las hojas que escribe la app:
+//   · una fórmula en una fila SIN id (fila suelta) se borra;
+//   · una fórmula en una fila de datos se convierte en su valor actual (no se pierde el dato);
+//   · las filas totalmente en blanco que quedan en medio se quitan subiendo las de abajo.
+// verLimpiezaHojas() solo informa; aplicarLimpiezaHojas() lo hace y verifica.
+function limpiarHojas_(aplicar) {
+  var L = ['=== LIMPIEZA DE HOJAS ' + (aplicar ? '[APLICAR]' : '[solo informe]') + ' ==='];
+  var conFiltro = [], tocadas = [], pendientes = 0;
+  HOJAS_TRANSACCIONALES_.forEach(function(k){
+    var nombre = HOJAS[k], sheet = getSheet(nombre);
+    if (!sheet) return;
+    var filtro = null;
+    try { filtro = sheet.getFilter(); } catch (eF) { filtro = null; }
+    var conF = celdasConFormula_(sheet, 2);
+    var vacias = filasVaciasIntermedias_(sheet);
+    var data = sheet.getDataRange().getValues();
+    var sueltas = [], enDatos = [];
+    conF.forEach(function(x){
+      var fila = data[x.fila - 1] || [];
+      var idFila = String(fila[0] == null ? '' : fila[0]).trim();
+      (idFila === '' ? sueltas : enDatos).push(x);
+    });
+    // Una fila que solo tiene fórmulas sueltas quedará en blanco al borrarlas: se cuenta también.
+    var filasSueltas = {};
+    sueltas.forEach(function(x){ (filasSueltas[x.fila] = filasSueltas[x.fila] || {})[x.col] = true; });
+    Object.keys(filasSueltas).forEach(function(k){
+      var nf = Number(k), fila = data[nf - 1] || [];
+      var soloFormulas = fila.every(function(v, c){ return v === '' || v === null || v === undefined || filasSueltas[k][c + 1]; });
+      if (soloFormulas && nf < sheet.getLastRow() && vacias.indexOf(nf) === -1) vacias.push(nf);
+    });
+    vacias.sort(function(a, b){ return a - b; });
+    if (!conF.length && !vacias.length) { L.push(nombre + ': limpia.'); return; }
+    pendientes += conF.length + vacias.length;
+    if (filtro) conFiltro.push(nombre);
+    sueltas.forEach(function(x){ L.push(nombre + '!' + x.celda + ': fórmula suelta ' + x.formula + ' → se borra'); });
+    enDatos.forEach(function(x){ L.push(nombre + '!' + x.celda + ': fórmula ' + x.formula + ' en una fila de datos → queda su valor (' + data[x.fila - 1][x.col - 1] + ')'); });
+    if (vacias.length) L.push(nombre + ': ' + vacias.length + ' fila(s) en blanco intermedias (' + vacias.slice(0, 12).join(', ') + (vacias.length > 12 ? '…' : '') + ') → se quitan');
+    if (!aplicar || filtro) return;
+
+    sueltas.forEach(function(x){ sheet.getRange(x.fila, x.col).clearContent(); });
+    enDatos.forEach(function(x){ sheet.getRange(x.fila, x.col).setValue(data[x.fila - 1][x.col - 1]); });
+    SpreadsheetApp.flush();
+    var quitadas = compactarFilasVacias_(sheet);
+    var quedanF = celdasConFormula_(sheet, 2).length, quedanV = filasVaciasIntermedias_(sheet).length;
+    tocadas.push(nombre);
+    L.push('  → ' + nombre + ': ' + conF.length + ' fórmula(s) resuelta(s), ' + quitadas + ' fila(s) en blanco quitada(s)' +
+      ((quedanF || quedanV) ? ' · !! quedan ' + quedanF + ' fórmula(s) y ' + quedanV + ' fila(s) en blanco' : ' · verificado'));
+  });
+  if (!aplicar) {
+    L.push(pendientes ? 'Nada se modificó. Ejecuta aplicarLimpiezaHojas() para aplicar.' : 'No hay nada que limpiar.');
+  } else {
+    if (conFiltro.length) L.push('!! Con filtro activo NO se tocó: ' + conFiltro.join(', ') + '. Ejecuta quitarFiltrosHojas() y repite.');
+    if (tocadas.length) invalidarCacheHojas(tocadas);
+  }
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+function verLimpiezaHojas() { return limpiarHojas_(false); }
+function aplicarLimpiezaHojas() { return limpiarHojas_(true); }
+
+// Quita las filas totalmente en blanco que hay en medio de los datos reescribiendo el tramo
+// (misma técnica y misma verificación celda a celda que borrarPorReescritura_). Exige que
+// el tramo no tenga fórmulas ni la hoja filtro. Devuelve cuántas filas quitó.
+function compactarFilasVacias_(sheet) {
+  var vacias = filasVaciasIntermedias_(sheet);
+  if (!vacias.length) return 0;
+  var r0 = vacias[0];                                   // primera fila en blanco (1-based)
+  if (celdasConFormula_(sheet, r0).length) throw new Error('compactar: aún hay fórmulas en "' + sheet.getName() + '"');
+  var data = sheet.getDataRange().getValues();
+  var ncol = data[0].length;
+  var tramo = data.slice(r0 - 1);
+  var esVacia = function(f){ return f.every(function(v){ return v === '' || v === null || v === undefined; }); };
+  var quedan = tramo.filter(function(f){ return !esVacia(f); });
+  var n = tramo.length - quedan.length;
+  var esperado = quedan.slice();
+  for (var b = 0; b < n; b++) { var bl = []; for (var c = 0; c < ncol; c++) bl.push(''); esperado.push(bl); }
+  sheet.getRange(r0, 1, tramo.length, ncol).setValues(esperado);
+  SpreadsheetApp.flush();
+  var leido = sheet.getRange(r0, 1, tramo.length, ncol).getValues();
+  for (var rv = 0; rv < esperado.length; rv++) {
+    for (var cv = 0; cv < ncol; cv++) {
+      if (normCelda_(leido[rv][cv]) !== normCelda_(esperado[rv][cv])) {
+        throw new Error('Verificación fallida al compactar "' + sheet.getName() + '" (fila ' + (r0 + rv) + ', columna "' + data[0][cv] +
+          '": esperado "' + esperado[rv][cv] + '", leído "' + leido[rv][cv] + '"). Revisa el historial de versiones.');
+      }
+    }
+  }
+  return n;
+}
+
+// ===== FUSIÓN VNT-095 → VNT-085 (Cormorán apto 606 T1; 8-dic-2026) =====
+// VNT-085 (sep-2026, INM-206, 3 cuotas) es el negocio real. Su cuota 3 "Escrituración"
+// (PAG-136) se registró en noviembre como una venta NUEVA: VNT-095, sobre un inmueble creado
+// otra vez (INM-456). VNT-095 no se puede eliminar desde la app (bonificación de nov-2026 ya
+// cobrada) y VNT-085 no se debe eliminar (dos cuotas ya pagadas). Decisión de gerencia:
+//   1. VNT-085 queda completa y con captación "Círculo de Influencia" (como se pagó en VNT-095).
+//   2. La comisión del captador de VNT-085 se recalcula con el mismo % que se usó en VNT-095.
+//   3. PAG-136 toma la fecha, el mes y la marca de comisión pagada de la cuota de VNT-095.
+//   4. Se borran VNT-095 (venta, cuota, comisiones, partes) y el inmueble repetido.
+// BonificacionesMes NO se toca: la caja de noviembre es la misma (misma cuota, mismo mes).
+// Las cuotas 1 y 2 ya se pagaron con el % anterior: la diferencia se informa para girarla
+// por fuera del portal (el sistema no lleva el valor pagado por cuota, solo la marca).
+// Idempotente: si ya se aplicó, lo dice y no cambia nada.
+var FUSION_VNT085 = { buena: 'VNT-085', dup: 'VNT-095', cuota: 'PAG-136', origenNuevo: 'ORI-001' };
+function fusionVNT085_(aplicar) {
+  var F = FUSION_VNT085;
+  var L = ['=== FUSIÓN ' + F.dup + ' → ' + F.buena + ' ' + (aplicar ? '[APLICAR]' : '[solo informe]') + ' ==='];
+  var fin = function(){ var m = L.join('\n'); Logger.log(m); return m; };
+  var id = function(x){ return String(x == null ? '' : x).trim(); };
+  var cerca = function(a, b, tol){ return Math.abs(numVal(a) - numVal(b)) <= (tol || 1); };
+
+  var ventas = leerHoja(HOJAS.ventas), pagos = leerHoja(HOJAS.pagos), comis = leerHoja(HOJAS.comisiones);
+  var partes = leerHoja(HOJAS.partes), inmuebles = leerHoja(HOJAS.inmuebles);
+  var buena = ventas.find(function(v){ return id(v.id_venta) === F.buena; });
+  var dup = ventas.find(function(v){ return id(v.id_venta) === F.dup; });
+  if (!buena) { L.push('!! No existe ' + F.buena + '. Nada que hacer.'); return fin(); }
+  var cuota = pagos.find(function(p){ return id(p.id_pago) === F.cuota; });
+  if (!cuota || id(cuota.id_venta) !== F.buena) { L.push('!! La cuota ' + F.cuota + ' no es de ' + F.buena + '. No se toca nada.'); return fin(); }
+  if (!dup) {
+    L.push(F.dup + ' ya no existe. ' + F.buena + ': origen de captación ' + buena.origen_captacion + ' · cuota ' + F.cuota +
+      (comisionPagada_(cuota) ? ' pagada' : ' PENDIENTE') + ' en ' + cuota.mes_pago + '/' + cuota['año_pago'] + '.');
+    L.push(id(buena.origen_captacion) === F.origenNuevo && comisionPagada_(cuota) ? 'La fusión ya estaba aplicada.' : '!! Estado inesperado: revisar a mano.');
+    return fin();
+  }
+
+  // --- Comprobaciones: solo se sigue si los datos son los que se revisaron el 8-dic-2026 ---
+  var errores = [];
+  var nomInm = function(k){ var i = inmuebles.find(function(x){ return id(x.id_inmueble) === id(k); }); return i ? i.nombre : k; };
+  if (String(buena.estado_venta || '').toUpperCase() === 'CANCELADA') errores.push(F.buena + ' está cancelada');
+  if (!inmueblesParecidos_(nomInm(buena.id_inmueble), nomInm(dup.id_inmueble))) errores.push('los inmuebles de las dos ventas no se parecen');
+  var compr = function(idV){ return partes.filter(function(p){ return id(p.id_negocio) === idV && String(p.rol) === 'comprador'; }).map(function(p){ return id(p.id_cliente); }).sort().join(','); };
+  if (!compr(F.buena) || compr(F.buena) !== compr(F.dup)) errores.push('los compradores no son los mismos');
+  var pagosDup = pagos.filter(function(p){ return id(p.id_venta) === F.dup && String(p.estado || '').toUpperCase() !== 'ANULADO'; });
+  if (pagosDup.length !== 1) errores.push(F.dup + ' debería tener una sola cuota y tiene ' + pagosDup.length);
+  var pagoDup = pagosDup[0] || {};
+  if (pagosDup.length === 1 && !cerca(pagoDup.valor_cobrado, cuota.valor_cobrado, 2)) errores.push('la cuota de ' + F.dup + ' (' + pagoDup.valor_cobrado + ') no vale lo mismo que ' + F.cuota + ' (' + cuota.valor_cobrado + ')');
+  if (pagosDup.length === 1 && !cerca(dup.comision_oficina, pagoDup.valor_cobrado, 2)) errores.push('la comisión de oficina de ' + F.dup + ' no coincide con su cuota');
+  if (comisionPagada_(cuota)) errores.push(F.cuota + ' ya está marcada como pagada');
+
+  var vivas = function(idV){ return comis.filter(function(c){ return id(c.id_negocio) === idV && String(c.estado || '').toUpperCase() !== 'ANULADA'; }); };
+  var capB = vivas(F.buena).filter(function(c){ return c.punta === 'Captador'; });
+  var capD = vivas(F.dup).filter(function(c){ return c.punta === 'Captador'; });
+  var cieB = vivas(F.buena).filter(function(c){ return c.punta === 'Cerrador'; });
+  var cieD = vivas(F.dup).filter(function(c){ return c.punta === 'Cerrador'; });
+  if (capB.length !== 1 || capD.length !== 1 || id(capB[0].id_asesor) !== id(capD[0].id_asesor)) errores.push('el captador no es un único asesor igual en las dos ventas');
+  if (cieB.length !== 1 || cieD.length !== 1 || id(cieB[0].id_asesor) !== id(cieD[0].id_asesor)) errores.push('el cerrador no es un único asesor igual en las dos ventas');
+  var comOfB = numVal(buena.comision_oficina), comOfD = numVal(dup.comision_oficina);
+  var pctCap = 0, nuevaCom = 0, viejaCom = 0;
+  if (!errores.length) {
+    // El cierre debe haberse liquidado igual en las dos (misma tarifa): si no, hay algo más que revisar.
+    if (Math.abs(numVal(cieB[0].valor_comision) / comOfB - numVal(cieD[0].valor_comision) / comOfD) > 0.0005) errores.push('la tarifa del cerrador no es la misma en las dos ventas');
+    pctCap = Math.round(numVal(capD[0].valor_comision) / comOfD * 10000) / 10000;   // tarifa con la que se pagó en VNT-095
+    viejaCom = numVal(capB[0].valor_comision);
+    nuevaCom = Math.round(comOfB * pctCap * 100) / 100;
+    if (!(pctCap > 0 && pctCap < 0.5)) errores.push('tarifa de captación inesperada (' + pctCap + ')');
+    if (nuevaCom < viejaCom - 1) errores.push('la comisión nueva del captador (' + nuevaCom + ') sería MENOR que la actual (' + viejaCom + ')');
+  }
+  // El inmueble repetido solo se borra si nada más lo usa.
+  var idInmDup = id(dup.id_inmueble), usosInm = [];
+  ventas.forEach(function(v){ if (id(v.id_inmueble) === idInmDup && id(v.id_venta) !== F.dup) usosInm.push(v.id_venta); });
+  leerHoja(HOJAS.arriendos).forEach(function(a){ if (id(a.id_inmueble) === idInmDup) usosInm.push(a.id_arriendo); });
+  leerHoja(HOJAS.acciones).forEach(function(a){ if (id(a.id_inmueble) === idInmDup) usosInm.push(a.id_accion); });
+  var borrarInm = idInmDup !== id(buena.id_inmueble) && !usosInm.length;
+
+  if (errores.length) {
+    L.push('!! Los datos NO son los esperados; no se toca nada:');
+    errores.forEach(function(e){ L.push('   - ' + e); });
+    return fin();
+  }
+
+  var sumaPagadas = pagos.filter(function(p){ return id(p.id_venta) === F.buena && comisionPagada_(p); })
+    .reduce(function(s, p){ return s + numVal(p.valor_cobrado); }, 0);
+  var debe = Math.round((nuevaCom - viejaCom) * (comOfB > 0 ? sumaPagadas / comOfB : 0));
+  var asesorCap = id(capB[0].id_asesor);
+  L.push(F.buena + ' (' + nomInm(buena.id_inmueble) + ') y ' + F.dup + ' (' + nomInm(dup.id_inmueble) + '): mismo comprador ' + compr(F.buena) + '.');
+  L.push('Cambios:');
+  L.push('  1. Ventas ' + F.buena + ': origen_captacion ' + buena.origen_captacion + ' → ' + F.origenNuevo + '.');
+  L.push('  2. Comisiones ' + asesorCap + ' / ' + F.buena + ' / Captador: ' + viejaCom + ' → ' + nuevaCom + ' (tarifa ' + (pctCap * 100) + '%, la misma de ' + F.dup + ').');
+  L.push('  3. Pagos ' + F.cuota + ': ' + cuota.mes_pago + '/' + cuota['año_pago'] + ' pendiente → ' + pagoDup.mes_pago + '/' + pagoDup['año_pago'] +
+    ' (fecha ' + textoFecha_(pagoDup.fecha_pago) + '), comisión pagada ' + (pagoDup.comision_pagada || '—') + ' el ' + textoFecha_(pagoDup.fecha_comision_pagada) + ' por ' + (pagoDup.comision_pagada_por || '—') + '.');
+  L.push('  4. Se borra ' + F.dup + ': la venta, la cuota ' + pagoDup.id_pago + ', ' + vivas(F.dup).length + ' comisión(es) y ' +
+    partes.filter(function(p){ return id(p.id_negocio) === F.dup; }).length + ' parte(s).');
+  L.push('  5. Inmueble ' + idInmDup + ' "' + nomInm(idInmDup) + '": ' + (borrarInm ? 'se borra (nada más lo usa).' : 'NO se borra' + (usosInm.length ? ' (lo usan ' + usosInm.join(', ') + ').' : '.')));
+  L.push('BonificacionesMes no se toca.');
+  L.push('A ' + asesorCap + ' se le deben $' + debe.toLocaleString() + ' por las cuotas ya pagadas con la tarifa anterior: girarlos por fuera del portal.');
+
+  var specs = [
+    { hoja: HOJAS.ventas, col: 'id_venta', valor: F.buena, enSitio: true },
+    { hoja: HOJAS.ventas, col: 'id_venta', valor: F.dup },
+    { hoja: HOJAS.pagos, col: 'id_venta', valor: F.buena },
+    { hoja: HOJAS.pagos, col: 'id_venta', valor: F.dup },
+    { hoja: HOJAS.comisiones, col: 'id_negocio', valor: F.buena },
+    { hoja: HOJAS.comisiones, col: 'id_negocio', valor: F.dup },
+    { hoja: HOJAS.partes, col: 'id_negocio', valor: F.dup }
+  ];
+  if (borrarInm) specs.push({ hoja: HOJAS.inmuebles, col: 'id_inmueble', valor: idInmDup });
+  var conFiltro = [];
+  specs.forEach(function(s){
+    var f = null;
+    try { f = getSheet(s.hoja).getFilter(); } catch (eF) { f = null; }
+    if (f && conFiltro.indexOf(s.hoja) === -1) conFiltro.push(s.hoja);
+  });
+  var bloqueo = formulasQueBloquean_(specs.filter(function(s){ return !s.enSitio; }));
+  if (conFiltro.length) L.push('!! Filtros activos en: ' + conFiltro.join(', ') + ' → ejecuta quitarFiltrosHojas().');
+  if (bloqueo) L.push('!! ' + bloqueo);
+
+  if (!aplicar) { L.push('Nada se modificó. Ejecuta aplicarFusionVNT085() para aplicar.'); return fin(); }
+  if (conFiltro.length || bloqueo) { L.push('Nada se modificó: resuelve lo marcado con !! y repite.'); return fin(); }
+
+  asegurarColumnasPagado_();
+  conRespaldo_(specs, function(){
+    actualizarFila(HOJAS.ventas, 'id_venta', F.buena, { origen_captacion: F.origenNuevo });
+    // Comisiones no tiene id propio: se ubica la fila por negocio + asesor + punta.
+    var shC = getSheet(HOJAS.comisiones), dC = shC.getDataRange().getValues();
+    var iNeg = indiceColumna_(dC[0], 'id_negocio'), iAse = indiceColumna_(dC[0], 'id_asesor'),
+        iPun = indiceColumna_(dC[0], 'punta'), iVal = indiceColumna_(dC[0], 'valor_comision');
+    var filasC = [];
+    for (var r = 1; r < dC.length; r++) {
+      if (id(dC[r][iNeg]) === F.buena && id(dC[r][iAse]) === asesorCap && id(dC[r][iPun]) === 'Captador') filasC.push(r + 1);
+    }
+    if (filasC.length !== 1) throw new Error('No se pudo ubicar la comisión del captador de ' + F.buena + ' (filas: ' + filasC.join(',') + ').');
+    shC.getRange(filasC[0], iVal + 1).setValue(nuevaCom);
+    actualizarFila(HOJAS.pagos, 'id_pago', F.cuota, {
+      fecha_pago: pagoDup.fecha_pago, 'año_pago': pagoDup['año_pago'], mes_pago: pagoDup.mes_pago,
+      comision_pagada: pagoDup.comision_pagada, fecha_comision_pagada: pagoDup.fecha_comision_pagada,
+      comision_pagada_por: pagoDup.comision_pagada_por
+    });
+    SpreadsheetApp.flush();
+    borrarFilasPorColumna_(HOJAS.ventas, 'id_venta', F.dup);
+    borrarFilasPorColumna_(HOJAS.pagos, 'id_venta', F.dup);
+    borrarFilasPorColumna_(HOJAS.comisiones, 'id_negocio', F.dup);
+    borrarFilasPorColumna_(HOJAS.partes, 'id_negocio', F.dup);
+    if (borrarInm) borrarFilasPorColumna_(HOJAS.inmuebles, 'id_inmueble', idInmDup);
+    // Resumen Ventas.pagado: SI solo si todas las cuotas quedaron pagadas; conserva quién y cuándo pagó.
+    var res = recalcularPagadoVenta_(F.buena, pagoDup.comision_pagada_por);
+    if (res.todos && pagoDup.fecha_comision_pagada) actualizarFila(HOJAS.ventas, 'id_venta', F.buena, { fecha_pagado: pagoDup.fecha_comision_pagada });
+    SpreadsheetApp.flush();
+
+    // Verificación final: si algo no quedó como se dijo, se restaura todo.
+    var v2 = leerHoja(HOJAS.ventas), p2 = leerHoja(HOJAS.pagos), c2 = leerHoja(HOJAS.comisiones), pa2 = leerHoja(HOJAS.partes);
+    var fallos = [];
+    if (v2.some(function(v){ return id(v.id_venta) === F.dup; })) fallos.push(F.dup + ' sigue en Ventas');
+    if (v2.filter(function(v){ return id(v.id_venta) === F.buena; }).length !== 1) fallos.push(F.buena + ' no está exactamente una vez en Ventas');
+    if (p2.some(function(p){ return id(p.id_venta) === F.dup; })) fallos.push('quedan cuotas de ' + F.dup);
+    if (c2.some(function(c){ return id(c.id_negocio) === F.dup; })) fallos.push('quedan comisiones de ' + F.dup);
+    if (pa2.some(function(p){ return id(p.id_negocio) === F.dup; })) fallos.push('quedan partes de ' + F.dup);
+    var pB = p2.filter(function(p){ return id(p.id_venta) === F.buena; });
+    if (pB.length !== pagos.filter(function(p){ return id(p.id_venta) === F.buena; }).length) fallos.push('cambió el número de cuotas de ' + F.buena);
+    if (!pB.every(comisionPagada_)) fallos.push('no todas las cuotas de ' + F.buena + ' quedaron pagadas');
+    var cB = c2.filter(function(c){ return id(c.id_negocio) === F.buena; });
+    if (cB.length !== comis.filter(function(c){ return id(c.id_negocio) === F.buena; }).length) fallos.push('cambió el número de comisiones de ' + F.buena);
+    if (!cB.some(function(c){ return id(c.id_asesor) === asesorCap && c.punta === 'Captador' && cerca(c.valor_comision, nuevaCom, 0.01); })) fallos.push('la comisión del captador no quedó en ' + nuevaCom);
+    if (fallos.length) throw new Error('Verificación de la fusión fallida: ' + fallos.join('; ') + '.');
+  });
+  invalidarCacheHojas([HOJAS.ventas, HOJAS.pagos, HOJAS.comisiones, HOJAS.partes, HOJAS.inmuebles]);
+  L.push('APLICADO y verificado: ' + F.buena + ' quedó con todas sus cuotas pagadas y ' + F.dup + ' ya no existe.');
+  return fin();
+}
+function verFusionVNT085() { return fusionVNT085_(false); }
+function aplicarFusionVNT085() { return fusionVNT085_(true); }
+
+// Texto corto de una fecha de la hoja (Date o texto) para los informes.
+function textoFecha_(v) {
+  if (v instanceof Date && !isNaN(v.getTime())) return Utilities.formatDate(v, 'America/Bogota', 'yyyy-MM-dd');
+  return String(v == null || v === '' ? '—' : v);
+}
 
 // ===== FECHAS DE PAGO CORRIDAS (9 y 10) =====
 // El 14-oct-2026 17:42 la primera reescritura de Pagos (edición de VNT-051) corrió con el
@@ -3638,6 +4248,16 @@ function dispatchGet(params) {
       return jsonResponse({ ok:true, cobros: cobrosArr });
     }
 
+    // --- SALUD DEL SISTEMA (gerencia o dirección comercial; solo lectura) ---
+    if (action === 'salud_sistema') {
+      var asesorSS = leerHojaCache(HOJAS.asesores).find(function(a){ return a.id_asesor === (params.id_asesor || ''); });
+      if (!esGestor_(asesorSS)) return jsonResponse({ ok: false, error: 'Acceso denegado' });
+      var hallazgosSS = saludSistema_();
+      return jsonResponse({ ok: true, hallazgos: hallazgosSS,
+        criticos: hallazgosSS.filter(function(h){ return h.nivel === 'critico'; }).length,
+        avisos: hallazgosSS.filter(function(h){ return h.nivel !== 'critico'; }).length });
+    }
+
     // --- VERIFICAR DUPLICADO ---
     if (action === 'verificar_duplicado') {
       var tipoDup = params.tipo || '';
@@ -3648,6 +4268,15 @@ function dispatchGet(params) {
       var compradoresList = compradoresCSV
         ? String(compradoresCSV).split(',').map(function(s){ return s.trim(); }).filter(Boolean)
         : [];
+      // Ventas: mismo motor que registrar_venta (inmueble+mes, comprador+inmueble parecido,
+      // comprador con cuotas pendientes) y devuelve el mensaje para mostrarlo en el formulario.
+      if (tipoDup === 'ventas') {
+        var parecidaVD = ventaParecida_(idInmueble, mesDup, params['año'] || params.anio || '', compradoresList, params.excluir || '');
+        return jsonResponse({ ok: true, duplicado: !!parecidaVD,
+          negocio: parecidaVD ? parecidaVD.venta : null,
+          motivo: parecidaVD ? parecidaVD.motivo : '',
+          mensaje: parecidaVD ? parecidaVD.mensaje : '' });
+      }
       var hojaDup = tipoDup === 'arriendos' ? HOJAS.arriendos : HOJAS.ventas;
       var datosDup = leerHojaCache(hojaDup);
       var duplicado = null;
@@ -3714,7 +4343,7 @@ function doPost(e) {
     // logs de navegador/servidor/proxy). Se delegan al mismo despachador de doGet.
     var READ_ACTIONS = ['login','catalogos','mis_negocios','siguiente_id','mis_bonificaciones',
                         'mis_acciones','todos_negocios','mis_cobros_arriendo','verificar_duplicado',
-                        'bonificaciones_asesores'];
+                        'bonificaciones_asesores','salud_sistema'];
     if (READ_ACTIONS.indexOf(action) !== -1) {
       return dispatchGet(body);
     }
@@ -3913,20 +4542,19 @@ function doPost(e) {
       // Posible duplicado: mismo inmueble + mes + año con venta activa. No se bloquea
       // en seco porque en mercado Primario un proyecto puede vender varias unidades el
       // mismo mes; se exige confirmación explícita (body.confirmar_duplicado).
+      // 8-dic-2026: también se avisa si el MISMO COMPRADOR ya tiene una venta sobre este
+      // inmueble (o uno de nombre parecido) o con cuotas pendientes: VNT-095 fue la cuota 3
+      // de VNT-085 registrada como venta nueva sobre un inmueble creado otra vez.
       if (!body.confirmar_duplicado) {
-        var dupVnt = leerHoja(HOJAS.ventas).find(function(v){
-          return String(v.id_inmueble) === String(datos.id_inmueble)
-              && String(v.mes) === String(datos.mes)
-              && String(v['año']) === String(datos['año'])
-              && String(v.estado_venta || '').toUpperCase() !== 'CANCELADA';
-        });
-        if (dupVnt) {
+        var compradoresV = (partesArrV || []).filter(function(p){ return p && p.rol === 'comprador'; })
+          .map(function(p){ return p.id_cliente; });
+        var parecida = ventaParecida_(datos.id_inmueble, datos.mes, datos['año'], compradoresV, null);
+        if (parecida) {
           lock.releaseLock();
           return jsonResponse({
-            ok:false, posible_duplicado:true,
-            error:'Ya existe la venta ' + dupVnt.id_venta + ' de este inmueble en ' + datos.mes + '/' + datos['año'] +
-              ' por $' + numVal(dupVnt.valor_base_comision).toLocaleString() + '. Si querías EDITARLA, usa el botón Editar de esa venta.',
-            duplicado: { id_venta: dupVnt.id_venta, valor_base_comision: dupVnt.valor_base_comision }
+            ok:false, posible_duplicado:true, motivo_duplicado: parecida.motivo,
+            error: parecida.mensaje,
+            duplicado: { id_venta: parecida.venta.id_venta, valor_base_comision: parecida.venta.valor_base_comision }
           });
         }
       }
@@ -4025,6 +4653,23 @@ function doPost(e) {
             ok:false,
             error:'Ya existe un inmueble con ese nombre en ' + ciudad + ' (' + dupNm.id_inmueble + ' — ' + (dupNm.nombre || '') + '). Use ese en vez de crear uno nuevo.',
             duplicado: dupNm
+          });
+        }
+      }
+
+      // Nombre PARECIDO (no idéntico) en la misma ciudad: se pide confirmación. Así se creó
+      // INM-456 "Cormoran 606 T1" teniendo ya INM-206 "Cormorán apto 606 T1 - etapa 1".
+      if (nmNorm && !body.confirmar_duplicado) {
+        var parecidoInm = inmExist.find(function(i){
+          return String(i.ciudad || '').trim() === ciudad && inmueblesParecidos_(datos.nombre, i.nombre);
+        });
+        if (parecidoInm) {
+          lock.releaseLock();
+          return jsonResponse({
+            ok:false, posible_duplicado:true,
+            error:'Ya existe un inmueble muy parecido en ' + ciudad + ': ' + parecidoInm.id_inmueble + ' — ' + (parecidoInm.nombre || '') +
+              '. Si es el mismo, úsalo en vez de crear otro.',
+            duplicado: parecidoInm
           });
         }
       }
@@ -5451,18 +6096,48 @@ function doPost(e) {
           error:'Este negocio ya tiene bonificaciones cobradas de su mes. No se puede borrar sin desincronizar cuentas de cobro. Usa "Cancelar" para anularlo dejando rastro.' });
       }
 
-      var borrado;
-      if (tipoEL === 'arriendo') {
-        borrado = borrarFilasPorColumna_(HOJAS.arriendos, 'id_arriendo', idNegEL);
-        if (!borrado) { lock.releaseLock(); return jsonResponse({ ok:false, error:'Arriendo "' + idNegEL + '" no encontrado' }); }
-        borrarFilasPorColumna_(HOJAS.cobros_arriendo, 'id_arriendo', idNegEL);
-      } else {
-        borrado = borrarFilasPorColumna_(HOJAS.ventas, 'id_venta', idNegEL);
-        if (!borrado) { lock.releaseLock(); return jsonResponse({ ok:false, error:'Venta "' + idNegEL + '" no encontrada' }); }
-        borrarFilasPorColumna_(HOJAS.pagos, 'id_venta', idNegEL);
+      // Las hojas del negocio, cabecera primero. Antes (8-dic-2026) se borraba hoja por hoja
+      // sin respaldo: si la segunda fallaba, el negocio quedaba a medias. Ahora (1) se revisa
+      // TODO antes de borrar nada y (2) los borrados van dentro de conRespaldo_.
+      var specsEL = tipoEL === 'arriendo'
+        ? [{ hoja: HOJAS.arriendos, col: 'id_arriendo', valor: idNegEL },
+           { hoja: HOJAS.cobros_arriendo, col: 'id_arriendo', valor: idNegEL }]
+        : [{ hoja: HOJAS.ventas, col: 'id_venta', valor: idNegEL },
+           { hoja: HOJAS.pagos, col: 'id_venta', valor: idNegEL }];
+      specsEL.push({ hoja: HOJAS.comisiones, col: 'id_negocio', valor: idNegEL });
+      specsEL.push({ hoja: HOJAS.partes, col: 'id_negocio', valor: idNegEL });
+
+      var filasCabEL = filasConValor_(getSheet(specsEL[0].hoja), specsEL[0].col, idNegEL);
+      if (!filasCabEL.length) {
+        lock.releaseLock();
+        return jsonResponse({ ok:false, error:(tipoEL === 'arriendo' ? 'Arriendo "' : 'Venta "') + idNegEL + (tipoEL === 'arriendo' ? '" no encontrado' : '" no encontrada') });
       }
-      var comBorradas = borrarFilasPorColumna_(HOJAS.comisiones, 'id_negocio', idNegEL);
-      var parBorradas = borrarFilasPorColumna_(HOJAS.partes, 'id_negocio', idNegEL);
+      var bloqueoEL = formulasQueBloquean_(specsEL);
+      if (bloqueoEL) { lock.releaseLock(); return jsonResponse({ ok:false, error: bloqueoEL, formulas: true }); }
+
+      // Venta con cuotas cuya comisión YA se pagó a los asesores: borrarla elimina ese
+      // historial. No se prohíbe (regla: eliminar = borra del todo), pero se exige una
+      // confirmación aparte que lo diga con todas las letras.
+      if (tipoEL === 'venta' && !body.confirmar_pagados) {
+        var hitosEL = leerHoja(HOJAS.pagos).filter(function(p){
+          return String(p.id_venta || '').trim() === String(idNegEL).trim() && String(p.estado || '').toUpperCase() !== 'ANULADO';
+        });
+        var pagadosEL = hitosEL.filter(comisionPagada_).length;
+        if (pagadosEL > 0) {
+          lock.releaseLock();
+          return jsonResponse({ ok:false, requiere_confirmar_pagados:true, hitos:{ total: hitosEL.length, pagados: pagadosEL },
+            error:'La venta ' + idNegEL + ' tiene ' + pagadosEL + ' de ' + hitosEL.length +
+              ' cuota(s) con la comisión YA PAGADA a los asesores. Si la eliminas se borra ese historial de pagos.' });
+        }
+      }
+
+      var comBorradas = 0, parBorradas = 0;
+      conRespaldo_(specsEL, function(){
+        borrarFilasPorColumna_(specsEL[0].hoja, specsEL[0].col, idNegEL);
+        borrarFilasPorColumna_(specsEL[1].hoja, specsEL[1].col, idNegEL);
+        comBorradas = borrarFilasPorColumna_(HOJAS.comisiones, 'id_negocio', idNegEL);
+        parBorradas = borrarFilasPorColumna_(HOJAS.partes, 'id_negocio', idNegEL);
+      });
 
       invalidarCacheHojas([HOJAS.arriendos, HOJAS.ventas, HOJAS.pagos, HOJAS.cobros_arriendo, HOJAS.comisiones, HOJAS.partes]);
       lock.releaseLock();
