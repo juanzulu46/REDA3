@@ -90,6 +90,44 @@
 4. Girarle a Julio Rubio los $83.985 de las cuotas 1 y 2.
 5. Ctrl+F5 y confirmar: VNT-085 una sola vez y 3/3 pagada; columnas de puntas en Resultado por Asesor.
 
+## Después del deploy: lo que encontró `verSaludSistema()` en producción
+
+Juan desplegó y ejecutó `verSaludSistema()` (10:51 p.m.). Además de lo esperado (fórmula en I84, filas en blanco
+82-83, VNT-085/VNT-095), salieron hallazgos que nadie había visto. Se revisó cada fila en la hoja real.
+
+**Residuos de borrados viejos** (no afectan bonificaciones ni dashboard, que parten de los negocios existentes):
+- Comisiones de VNT-052 (ASE-003, 2 filas), VNT-060 (ASE-017 $503.908,8 y ASE-003 $1.091.802,4: un intento
+  anterior del mismo Cormorán 606) y VNT-065 (ASE-032, 2 filas). Sin venta, cuotas ni partes.
+- 12 cobros de ARR-212 (COB-237 a COB-248, $130.000, jun-2026 a may-2027, COBRADO). El arriendo no existe.
+
+**Necesitan decisión de Elisa / gerencia:**
+1. **VNT-059**: no hay fila en Ventas, pero sí PAG-059 ($28.000.000, dic-2027, pendiente), partes PRT-541/542
+   (CLI-348 vende, CLI-365 compra) y 3 comisiones (ASE-010 captadora 50% $807.100 y cerradora $7.000.000;
+   ASE-022 captador 50% $807.100). ¿Negocio real que perdió la cabecera o eliminado a propósito?
+2. **VNT-033** (Origen Apto 303 T1, comisión $16.682.400): tres cuotas. PAG-033 "Migrado desde Pipeline"
+   ene-2026 $16.682.400 pagada; PAG-098 "A la promesa" ene-2026 $8.341.200 pagada; PAG-099 "A Escrituración"
+   ene-2027 $8.341.200 pendiente. La migrada parece sobrar; con ella el dashboard da la venta por cobrada.
+3. **VNT-043** (Vivara Apto 917, ene-2026, comisión $7.604.992,5): sin asesores ni partes. Cuotas PAG-151
+   ($6.844.493, pagada) y PAG-152 ($760.499, jul-2027). Falta saber captador y cerrador.
+
+**Menores:**
+- VNT-046 (Bodega Av. 30 de Agosto): ASE-003 dos veces como Cerrador al 50% ($2.505.000 cada fila). En plata
+  equivale a 100%; confirmar que el cierre no era compartido con ASE-015.
+- VNT-022 (La Pupy, sep-2025) sin partes; ARR-066 (Portal de Cerritos - Terraza, jun-2025) sin asesores, partes
+  ni cobros. Migrados, ya marcados pagados.
+- 29 pares de inmuebles de nombre parecido: hay repetidos reales (INM-030 "Nobori 103" / INM-247 "Nobori Apto
+  103") y falsos (INM-024 / INM-113 "Galicia Mall Plaza" vs "Plaza 2"). Lista para revisar, sin fusión automática.
+
+**Decisión de Juan (cierre de sesión):** estos hallazgos se dejan como están por ahora. Commit `7330e36` subido.
+
+## Estado al cerrar (para retomar)
+
+- Código desplegado en producción y respaldado en GitHub.
+- **Sin ejecutar todavía en la hoja:** `aplicarLimpiezaHojas()`, `verFusionVNT085()` (Juan debe pegar el informe
+  para revisarlo) y `aplicarFusionVNT085()`. Hasta entonces Cormorán 606 sigue apareciendo dos veces.
+- Sin girar: $83.985 a Julio Rubio.
+- Sin hacer: función para borrar los residuos y arreglos de VNT-059, VNT-033 y VNT-043 (esperan respuesta).
+
 ## Quedó fuera
 
 - Proteger las hojas contra edición manual y un correo diario con la revisión de salud.
