@@ -24,7 +24,7 @@ La base de datos es la hoja de Google **`data_set_final`**. El servidor es Googl
 
 En Ventas, Arriendos, Pagos, CobrosArriendo, Comisiones y Partes no se escriben fórmulas, no se dejan filtros puestos
 y no se borran filas a mano. Una sola fórmula suelta impide eliminar los negocios que estén más arriba.
-`verSaludSistema()` (o el aviso que aparece arriba de Gestión) dice si hay algo que arreglar;
+`verSaludSistema()` dice si hay algo que arreglar;
 `verLimpiezaHojas()` / `aplicarLimpiezaHojas()` quitan fórmulas sueltas y filas en blanco.
 
 ## Desplegar un cambio

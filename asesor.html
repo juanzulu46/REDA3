@@ -767,7 +767,6 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
   <div class="fcard">
     <div class="fcard-hd"><h3>Gesti&oacute;n de negocios</h3><p>Vista general de todas las ventas de la empresa.</p></div>
     <div class="fcard-bd">
-      <div id="saludSistema" style="display:none"></div>
       <div id="gestionContent"><div class="neg-empty">Cargando...</div></div>
     </div>
   </div>
@@ -797,11 +796,18 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g50);color:var
     #sec-dashboard [data-asesor]{cursor:pointer;}
     #sec-dashboard .pod-nom[data-asesor]:hover,#sec-dashboard .alert-val[data-asesor]:hover,#sec-dashboard .pyg-link:hover{text-decoration:underline;text-underline-offset:3px;}
     #sec-dashboard .barGroup[data-asesor]:hover .barLabel{color:#FBBF24;}
-    /* Resultado por Asesor: ojo para tapar/destapar los valores de cada fila */
-    #sec-dashboard .rpa-ojo{width:28px;height:28px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#E5E7EB;font-size:14px;line-height:1;cursor:pointer;padding:0;}
-    #sec-dashboard .rpa-ojo:hover,#sec-dashboard .rpa-todos:hover{background:rgba(255,255,255,.12);}
+    /* Resultado por Asesor: casilla para tapar/destapar los valores de cada fila */
+    #sec-dashboard .rpa-ojo{width:28px;height:28px;border:0;background:transparent;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;}
+    #sec-dashboard .rpa-caja{width:16px;height:16px;border-radius:4px;border:1.5px solid rgba(248,250,252,.45);background:transparent;display:inline-flex;align-items:center;justify-content:center;flex:none;transition:background .15s ease,border-color .15s ease;}
+    #sec-dashboard .rpa-caja svg{width:10px;height:10px;opacity:0;transition:opacity .15s ease;}
+    #sec-dashboard .rpa-caja.on{background:#4A90E2;border-color:#4A90E2;}
+    #sec-dashboard .rpa-caja.on svg{opacity:1;}
+    #sec-dashboard .rpa-ojo:hover .rpa-caja,#sec-dashboard .rpa-todos:hover .rpa-caja{border-color:#F8FAFC;}
+    #sec-dashboard .rpa-caja.on,#sec-dashboard .rpa-ojo:hover .rpa-caja.on,#sec-dashboard .rpa-todos:hover .rpa-caja.on{border-color:#4A90E2;}
+    #sec-dashboard .rpa-ojo:hover{background:rgba(255,255,255,.06);}
+    #sec-dashboard .rpa-todos:hover{background:rgba(255,255,255,.1);}
     #sec-dashboard .rpa-ojo:focus-visible,#sec-dashboard .rpa-todos:focus-visible{outline:2px solid #FBBF24;outline-offset:2px;}
-    #sec-dashboard .rpa-todos{border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#E5E7EB;font-size:12px;font-weight:600;padding:7px 12px;cursor:pointer;font-family:inherit;}
+    #sec-dashboard .rpa-todos{border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#E5E7EB;font-size:12px;font-weight:600;padding:7px 12px;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:8px;}
     #sec-dashboard .rpa-oculto{color:rgba(248,250,252,.3);letter-spacing:.12em;}
     .dash-pyg{position:fixed;top:0;right:0;height:100vh;width:420px;max-width:100vw;z-index:900;background:#0B1220;color:#E5E7EB;border-left:1px solid rgba(255,255,255,.08);box-shadow:-12px 0 40px rgba(0,0,0,.45);transform:translateX(100%);transition:transform .25s ease;overflow-y:auto;font-family:'Inter',system-ui,sans-serif;}
     .dash-pyg.open{transform:translateX(0);}
@@ -3496,40 +3502,7 @@ async function cargarGestion(){
     if(!r||!r.ok){cont.innerHTML='<div class="neg-empty">'+(r?.error||'Error al cargar')+'</div>';return}
     gestionData=r;
     renderGestion();
-    cargarSaludSistema(); // sin await: el aviso llega despu\u00e9s y no frena la pantalla
   }catch(e){cont.innerHTML='<div class="neg-empty">Error de conexi\u00f3n</div>'}
-}
-
-// Aviso de salud del sistema (solo gestores): f\u00f3rmulas o filtros en las hojas, negocios a
-// medias, posibles duplicados... Se muestra arriba de Gesti\u00f3n solo si hay algo que revisar.
-async function cargarSaludSistema(){
-  const caja=document.getElementById('saludSistema');
-  if(!caja)return;
-  try{
-    const r=await apiGet({action:'salud_sistema',id_asesor:asesorActual.id_asesor});
-    if(!r||!r.ok||!(r.hallazgos||[]).length){caja.style.display='none';caja.textContent='';return}
-    const crit=r.criticos||0, av=r.avisos||0;
-    caja.textContent='';
-    caja.style.cssText='display:block;margin-bottom:14px;padding:12px 14px;border-radius:8px;font-size:13px;line-height:1.5;'+
-      (crit?'background:#FEF2F2;border:1px solid #FCA5A5;color:#7F1D1D;':'background:#FFFBEB;border:1px solid #FCD34D;color:#78350F;');
-    const det=document.createElement('details');
-    const sum=document.createElement('summary');
-    sum.style.cssText='cursor:pointer;font-weight:700';
-    sum.textContent='\u26a0 Revisi\u00f3n de los datos: '+(crit?crit+' problema(s) por resolver':'')+(crit&&av?' y ':'')+(av?av+' aviso(s)':'')+' \u2014 ver detalle';
-    det.appendChild(sum);
-    if(crit)det.open=true;
-    const ul=document.createElement('ul');
-    ul.style.cssText='margin:8px 0 0 18px;padding:0';
-    r.hallazgos.forEach(function(h){
-      const li=document.createElement('li');
-      li.style.marginBottom='4px';
-      if(h.nivel==='critico')li.style.fontWeight='600';
-      li.textContent=h.texto;
-      ul.appendChild(li);
-    });
-    det.appendChild(ul);
-    caja.appendChild(det);
-  }catch(e){ caja.style.display='none'; }
 }
 
 function renderGestion(){
@@ -5383,6 +5356,7 @@ function _dashRenderAsesores(data, año, mesesSel){
   const th = function(t, alignRight){ return '<th style="text-align:'+(alignRight?'right':'left')+';padding:10px 12px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(248,250,252,.5);border-bottom:1px solid rgba(255,255,255,.08);white-space:nowrap;">'+t+'</th>'; };
   const td = function(html, alignRight, strong){ return '<td style="padding:10px 12px;font-size:12px;color:'+(strong?'#F8FAFC':'rgba(248,250,252,.82)')+';text-align:'+(alignRight?'right':'left')+';border-bottom:1px solid rgba(255,255,255,.04);font-variant-numeric:tabular-nums;white-space:nowrap;'+(strong?'font-weight:700;':'')+'">'+html+'</td>'; };
   // Fila tapada: los valores no se escriben en el HTML, solo el relleno.
+  const cajaVer = function(on){ return '<span class="rpa-caja'+(on?' on':'')+'" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2l2.4 2.4 4.6-5"/></svg></span>'; };
   const tapado = td('<span class="rpa-oculto">••••</span>', true);
   const celdas = function(f, oculto){
     if(oculto) return new Array(12).join(tapado);   // 11 columnas numéricas
@@ -5402,7 +5376,7 @@ function _dashRenderAsesores(data, año, mesesSel){
     const oculto = !_dashAsesoresVisibles.has(f.id);
     const lblOjo = oculto ? 'Mostrar valores' : 'Ocultar valores';
     return '<tr data-asesor="'+f.id+'" title="Ver el detalle por negocio" style="cursor:pointer;background:'+rowBg+';">' +
-      td('<button type="button" class="rpa-ojo" data-ojo-asesor="'+f.id+'" title="'+lblOjo+'" aria-label="'+lblOjo+' de '+f.nombre+'" aria-pressed="'+(!oculto)+'">'+(oculto ? '🙈' : '👁')+'</button>', false) +
+      td('<button type="button" class="rpa-ojo" data-ojo-asesor="'+f.id+'" title="'+lblOjo+'" aria-label="'+lblOjo+' de '+f.nombre+'" role="checkbox" aria-checked="'+(!oculto)+'">'+cajaVer(!oculto)+'</button>', false) +
       td(String(i+1), false) +
       td('<span style="font-weight:600;color:#F8FAFC;">'+f.nombre+'</span>', false) +
       celdas(f, oculto) + '</tr>';
@@ -5411,7 +5385,7 @@ function _dashRenderAsesores(data, año, mesesSel){
   const todosVisibles = filas.length > 0 && filas.every(function(f){ return _dashAsesoresVisibles.has(f.id); });
   const btnTodos = filas.length
     ? '<div style="display:flex;justify-content:flex-end;margin:0 0 10px;">' +
-      '<button type="button" class="rpa-todos" data-ojo-todos="'+(todosVisibles ? 'ocultar' : 'mostrar')+'">'+(todosVisibles ? '🙈 Ocultar todos' : '👁 Mostrar todos')+'</button></div>'
+      '<button type="button" class="rpa-todos" data-ojo-todos="'+(todosVisibles ? 'ocultar' : 'mostrar')+'" role="checkbox" aria-checked="'+todosVisibles+'">'+cajaVer(todosVisibles)+'Mostrar todos</button></div>'
     : '';
   const totales = '<tr style="background:rgba(74,144,226,.08);">' +
     td('', false) + td('', false) + td('TOTAL', false, true) + celdas(T, false).replace(/font-size:12px;/g, 'font-size:12px;font-weight:700;') + '</tr>';
@@ -5436,7 +5410,7 @@ function _dashRenderAsesores(data, año, mesesSel){
 
   const tabla = '<div style="overflow-x:auto;border:1px solid rgba(255,255,255,.06);border-radius:14px;background:rgba(255,255,255,.02);">' +
     '<table style="width:100%;border-collapse:collapse;min-width:1120px;">' +
-    '<thead><tr>' + th('') + th('#') + th('Asesor') + th('# Arr.', true) + th('# Vtas.', true) +
+    '<thead><tr>' + th('Ver') + th('#') + th('Asesor') + th('# Arr.', true) + th('# Vtas.', true) +
       th('Puntas capt.', true) + th('Puntas cierre', true) + th('Total puntas', true) +
       th('Ingreso empresa', true) + th('(−) Comisión asesor', true) + th('Utilidad bruta', true) +
       th('(−) Bonificaciones', true) + th('Resultado empresa', true) + th('Margen', true) +
@@ -5446,7 +5420,7 @@ function _dashRenderAsesores(data, año, mesesSel){
     'Ingreso empresa = 50% × participación del asesor sobre la comisión de oficina (arriendo: todo el contrato; venta: solo lo ya cobrado). ' +
     'Comisión asesor causada: arriendo completa (tope de 12 meses); venta proporcional a lo cobrado. ' +
     'Bonificaciones = meses ya liquidados del período (no dependen de mercado ni de línea). Clic en un asesor para ver sus negocios. ' +
-    'Los valores por asesor arrancan ocultos; usa el ojo de cada fila para verlos.' +
+    'Los valores por asesor arrancan ocultos; marca la casilla de cada fila para verlos.' +
     '<br>Puntas = captaciones y cierres del asesor en el período, contados por su participación (una punta compartida 50/50 suma 0,5 a cada uno). ' +
     'Un negocio propio completo son 2 puntas; un colegaje, 1. El TOTAL de puntas es el de la empresa; el de "# Arr." y "# Vtas." repite el negocio por cada asesor que participó.' +
     (T.pendienteVta > 0.5 ? '<br><strong style="color:#FBBF24;">Comisión de ventas pendiente por cobrar: '+fc(T.pendienteVta)+'</strong>' : '') +
